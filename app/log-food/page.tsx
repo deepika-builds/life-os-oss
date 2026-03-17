@@ -9,7 +9,7 @@ import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 
 type Tab = "manual" | "voice" | "quick" | "photo" | "search";
-type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey";
+type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey" | "Supplement";
 
 export default function LogFoodPage() {
   const [tab, setTab] = useState<Tab>("manual");
@@ -152,7 +152,7 @@ export default function LogFoodPage() {
     }
   };
 
-  const MEAL_TYPES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack", "Whey"];
+  const MEAL_TYPES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack", "Whey", "Supplement"];
   const TABS: { key: Tab; label: string }[] = [
     { key: "manual", label: "Type" },
     { key: "voice", label: "Voice" },
