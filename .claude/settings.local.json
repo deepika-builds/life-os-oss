@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob"
+    ]
+  }
+}
