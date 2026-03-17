@@ -231,38 +231,82 @@ export default function Home() {
             {meals.map((meal) => {
               const isExpanded = expandedMealId === meal.id;
               const isDeleting = deleteConfirmId === meal.id;
+              const swipeId = `swipe-${meal.id}`;
 
               return (
-                <div key={meal.id} className="bg-surface rounded-2xl overflow-hidden transition-all duration-200">
-                  {/* Meal summary row */}
-                  <button
-                    onClick={() => toggleMealExpand(meal.id)}
-                    className="w-full px-4 py-3.5 flex justify-between items-center active:scale-[0.98] transition-transform"
+                <div key={meal.id} className="relative overflow-hidden rounded-2xl">
+                  {/* Delete background (revealed on swipe) */}
+                  <div className="absolute inset-0 bg-status-red flex items-center justify-end pr-6 rounded-2xl">
+                    <button
+                      onClick={() => handleDeleteMeal(meal.id)}
+                      className="text-white text-sm font-medium"
+                    >
+                      Delete
+                    </button>
+                  </div>
+
+                  {/* Swipeable card */}
+                  <div
+                    id={swipeId}
+                    className="relative bg-surface rounded-2xl transition-transform duration-200 touch-pan-y"
+                    onTouchStart={(e) => {
+                      const el = e.currentTarget;
+                      const startX = e.touches[0].clientX;
+                      let currentX = 0;
+
+                      const onMove = (ev: TouchEvent) => {
+                        const diff = ev.touches[0].clientX - startX;
+                        if (diff < 0) {
+                          currentX = Math.max(diff, -100);
+                          el.style.transform = `translateX(${currentX}px)`;
+                          el.style.transition = "none";
+                        }
+                      };
+
+                      const onEnd = () => {
+                        el.style.transition = "transform 0.2s ease-out";
+                        if (currentX < -60) {
+                          el.style.transform = "translateX(-80px)";
+                        } else {
+                          el.style.transform = "translateX(0)";
+                        }
+                        document.removeEventListener("touchmove", onMove);
+                        document.removeEventListener("touchend", onEnd);
+                      };
+
+                      document.addEventListener("touchmove", onMove, { passive: true });
+                      document.addEventListener("touchend", onEnd);
+                    }}
                   >
-                    <div className="text-left flex-1 min-w-0 mr-3">
-                      <p className="text-sm font-semibold truncate">
-                        {meal.name || meal.mealType}
-                      </p>
-                      <p className="text-xs text-text-subtle mt-0.5">{meal.mealType}</p>
-                    </div>
-                    <div className="text-right flex items-center gap-2">
-                      <div>
-                        <p className="font-display text-lg font-bold">
-                          {meal.nutrients.calories}
+                    {/* Meal summary row */}
+                    <button
+                      onClick={() => toggleMealExpand(meal.id)}
+                      className="w-full px-4 py-3.5 flex justify-between items-center active:scale-[0.98] transition-transform"
+                    >
+                      <div className="text-left flex-1 min-w-0 mr-3">
+                        <p className="text-sm font-semibold truncate">
+                          {meal.name || meal.mealType}
                         </p>
-                        <p className="text-xs text-text-subtle">
-                          {meal.nutrients.protein}g protein
-                        </p>
+                        <p className="text-xs text-text-subtle mt-0.5">{meal.mealType}</p>
                       </div>
-                      <svg
-                        className={`w-4 h-4 text-text-subtle transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
-                        viewBox="0 0 16 16"
-                        fill="none"
-                      >
-                        <path d="M4 6L8 10L12 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                      </svg>
-                    </div>
-                  </button>
+                      <div className="text-right flex items-center gap-2">
+                        <div>
+                          <p className="font-display text-lg font-bold">
+                            {meal.nutrients.calories}
+                          </p>
+                          <p className="text-xs text-text-subtle">
+                            {meal.nutrients.protein}g protein
+                          </p>
+                        </div>
+                        <svg
+                          className={`w-4 h-4 text-text-subtle transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
+                          viewBox="0 0 16 16"
+                          fill="none"
+                        >
+                          <path d="M4 6L8 10L12 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                        </svg>
+                      </div>
+                    </button>
 
                   {/* Expanded details */}
                   {isExpanded && (
@@ -348,6 +392,7 @@ export default function Home() {
                       </div>
                     </div>
                   )}
+                  </div>
                 </div>
               );
             })}
