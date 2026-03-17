@@ -112,8 +112,9 @@ export default function LogFoodPage() {
     setSaveFlags([false]);
   };
 
-  const confirmLog = async () => {
-    if (!analyzed) return;
+  const confirmLog = async (adjustedItems?: AnalyzedFood[]) => {
+    const itemsToLog = adjustedItems || analyzed;
+    if (!itemsToLog) return;
     setIsLogging(true);
     try {
       const today = new Date().toISOString().split("T")[0];
@@ -124,7 +125,7 @@ export default function LogFoodPage() {
           date: today,
           mealType,
           inputMethod: tab === "voice" ? "Voice" : tab === "quick" || tab === "search" ? "Quick Log" : tab === "photo" ? "Image" : "Manual",
-          items: analyzed.map((item, idx) => ({
+          items: itemsToLog.map((item, idx) => ({
             foodItemId: item.matchedFoodId,
             name: item.name,
             quantity: item.quantity,

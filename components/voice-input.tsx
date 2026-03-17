@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useCallback } from "react";
 
 interface VoiceInputProps {
   onResult: (text: string) => void;
@@ -8,68 +8,77 @@ interface VoiceInputProps {
 }
 
 export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
-  const [isListening, setIsListening] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [transcript, setTranscript] = useState("");
-  const [speechSupported, setSpeechSupported] = useState<boolean | null>(null);
-  const [useTextInput, setUseTextInput] = useState(false);
   const [textValue, setTextValue] = useState("");
-  const recognitionRef = useRef<any>(null);
+  const [mode, setMode] = useState<"voice" | "text">("voice");
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
-  useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-    setSpeechSupported(!!SpeechRecognition);
-    if (!SpeechRecognition) {
-      setUseTextInput(true);
+  const startRecording = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream, {
+        mimeType: MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4",
+      });
+      chunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: mediaRecorder.mimeType });
+
+        // Convert to base64 and send to our API for transcription
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const base64 = (reader.result as string).split(",")[1];
+          setTranscript("Transcribing...");
+          try {
+            const res = await fetch("/api/nutrition/transcribe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                audio: base64,
+                mimeType: mediaRecorder.mimeType,
+              }),
+            });
+            const data = await res.json();
+            if (data.text) {
+              setTranscript(data.text);
+            } else {
+              setTranscript("Could not transcribe. Try typing instead.");
+            }
+          } catch {
+            setTranscript("Transcription failed. Try typing instead.");
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      mediaRecorderRef.current = mediaRecorder;
+      mediaRecorder.start();
+      setIsRecording(true);
+      setTranscript("");
+    } catch (err) {
+      console.error("Microphone access denied:", err);
+      setMode("text");
     }
   }, []);
 
-  const startListening = () => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition;
-
-    if (!SpeechRecognition) {
-      setUseTextInput(true);
-      return;
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
     }
+    setIsRecording(false);
+  }, []);
 
-    const recognition = new SpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = "en-IN";
-
-    recognition.onresult = (event: any) => {
-      let text = "";
-      for (let i = 0; i < event.results.length; i++) {
-        text += event.results[i][0].transcript;
-      }
-      setTranscript(text);
-    };
-
-    recognition.onerror = (event: any) => {
-      console.error("Speech recognition error:", event.error);
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-
-    recognitionRef.current = recognition;
-    setTranscript("");
-    recognition.start();
-    setIsListening(true);
-  };
-
-  const stopListening = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-    }
-    setIsListening(false);
-    if (transcript.trim()) {
-      onResult(transcript.trim());
+  const submitTranscript = () => {
+    if (transcript && transcript !== "Transcribing..." && !transcript.startsWith("Could not") && !transcript.startsWith("Transcription failed")) {
+      onResult(transcript);
+      setTranscript("");
     }
   };
 
@@ -80,20 +89,9 @@ export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
     }
   };
 
-  // Still loading detection
-  if (speechSupported === null) {
-    return null;
-  }
-
-  // Text input mode (fallback or toggled)
-  if (useTextInput) {
+  if (mode === "text") {
     return (
       <div className="flex flex-col gap-4">
-        {!speechSupported && (
-          <p className="text-xs text-text-subtle text-center">
-            Voice input is not supported in this browser — type instead
-          </p>
-        )}
         <textarea
           value={textValue}
           onChange={(e) => setTextValue(e.target.value)}
@@ -109,42 +107,60 @@ export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
         >
           {disabled ? "Analyzing..." : "Analyze"}
         </button>
-        {speechSupported && (
-          <button
-            onClick={() => setUseTextInput(false)}
-            className="text-xs text-text-subtle underline text-center"
-          >
-            Switch to voice input
-          </button>
-        )}
+        <button
+          onClick={() => setMode("voice")}
+          className="text-xs text-text-subtle underline text-center"
+        >
+          Switch to voice
+        </button>
       </div>
     );
   }
 
-  // Voice input mode
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="flex flex-col items-center gap-5">
+      {/* Hold-to-talk button */}
       <button
-        onClick={isListening ? stopListening : startListening}
+        onTouchStart={(e) => { e.preventDefault(); startRecording(); }}
+        onTouchEnd={(e) => { e.preventDefault(); stopRecording(); }}
+        onMouseDown={startRecording}
+        onMouseUp={stopRecording}
         disabled={disabled}
-        className={`w-20 h-20 rounded-full flex items-center justify-center transition-all ${
-          isListening
-            ? "bg-status-red text-white scale-110"
-            : "bg-gray-100 text-text-primary"
+        className={`w-24 h-24 rounded-full flex items-center justify-center transition-all duration-200 select-none ${
+          isRecording
+            ? "bg-status-red scale-110 shadow-lg shadow-status-red/30"
+            : "bg-surface active:scale-95"
         } ${disabled ? "opacity-50" : ""}`}
       >
-        <span className="text-3xl">{isListening ? "■" : "●"}</span>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <line x1="12" x2="12" y1="19" y2="22" />
+        </svg>
       </button>
-      <p className="text-sm text-text-subtle">
-        {isListening ? "Listening... tap to stop" : "Tap to speak"}
+
+      <p className="text-xs text-text-subtle uppercase tracking-widest">
+        {isRecording ? "Release to stop" : "Hold to speak"}
       </p>
+
+      {/* Transcript */}
       {transcript && (
-        <div className="w-full bg-gray-50 rounded-lg p-3">
+        <div className="w-full bg-surface rounded-2xl p-4">
           <p className="text-sm">{transcript}</p>
+          {transcript !== "Transcribing..." && !transcript.startsWith("Could not") && !transcript.startsWith("Transcription failed") && (
+            <button
+              onClick={submitTranscript}
+              disabled={disabled}
+              className="w-full mt-3 py-2.5 bg-text-primary text-white rounded-xl text-sm font-medium disabled:opacity-50"
+            >
+              {disabled ? "Analyzing..." : "Use this"}
+            </button>
+          )}
         </div>
       )}
+
       <button
-        onClick={() => setUseTextInput(true)}
+        onClick={() => setMode("text")}
         className="text-xs text-text-subtle underline"
       >
         Type instead
