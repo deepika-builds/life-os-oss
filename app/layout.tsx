@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   manifest: "/manifest.json",
 };
 export const viewport: Viewport = {
-  width: "device-width", initialScale: 1, maximumScale: 1, themeColor: "#FAFAFA",
+  width: "device-width", initialScale: 1, maximumScale: 1, themeColor: "#FFFFFF",
 };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

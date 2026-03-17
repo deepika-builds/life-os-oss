@@ -4,13 +4,22 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        bg: "#FAFAFA",
-        text: { primary: "#1A1A1A", subtle: "#6B7280" },
-        border: "#E5E7EB",
-        status: { green: "#22C55E", amber: "#F59E0B", red: "#EF4444" },
-        phase: { menstrual: "#F87171", follicular: "#4ADE80", ovulation: "#FBBF24", luteal: "#A78BFA" },
+        bg: "#FFFFFF",
+        surface: "#F5F5F5",
+        text: { primary: "#0A0A0A", secondary: "#404040", subtle: "#8A8A8A" },
+        border: "#E8E8E8",
+        status: { green: "#34D399", amber: "#FBBF24", red: "#F87171" },
+        phase: { menstrual: "#F87171", follicular: "#34D399", ovulation: "#FBBF24", luteal: "#A78BFA" },
+        accent: "#0A0A0A",
       },
-      fontFamily: { sans: ["Inter", "system-ui", "sans-serif"] },
+      fontFamily: {
+        sans: ["Inter", "system-ui", "sans-serif"],
+        display: ["'Bricolage Grotesque'", "Georgia", "serif"],
+      },
+      borderRadius: {
+        "2xl": "1rem",
+        "3xl": "1.25rem",
+      },
     },
   },
   plugins: [],

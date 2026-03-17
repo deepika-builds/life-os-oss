@@ -6,52 +6,53 @@ interface CalorieRingProps {
   size?: number;
 }
 
-export function CalorieRing({ consumed, target, size = 160 }: CalorieRingProps) {
+export function CalorieRing({ consumed, target, size = 180 }: CalorieRingProps) {
   const percentage = Math.min((consumed / target) * 100, 100);
-  const radius = (size - 16) / 2;
+  const strokeW = 10;
+  const radius = (size - strokeW * 2) / 2;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (percentage / 100) * circumference;
 
   const remaining = target - consumed;
   const color =
     consumed > target
-      ? "var(--color-status-red, #EF4444)"
+      ? "#F87171"
       : consumed > target * 0.85
-        ? "var(--color-status-amber, #F59E0B)"
-        : "var(--color-status-green, #22C55E)";
+        ? "#FBBF24"
+        : "#0A0A0A";
 
   return (
     <div className="flex flex-col items-center relative">
       <svg width={size} height={size} className="-rotate-90">
-        {/* Background ring */}
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="#E5E7EB"
-          strokeWidth={8}
+          stroke="#F0F0F0"
+          strokeWidth={strokeW}
         />
-        {/* Progress ring */}
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           fill="none"
           stroke={color}
-          strokeWidth={8}
+          strokeWidth={strokeW}
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={strokeDashoffset}
-          className="transition-all duration-500"
+          className="transition-all duration-700 ease-out"
         />
       </svg>
-      <div className="absolute flex flex-col items-center justify-center" style={{ width: size, height: size }}>
-        <span className="text-3xl font-semibold">{consumed}</span>
-        <span className="text-text-subtle text-sm">/ {target} kcal</span>
+      <div
+        className="absolute inset-0 flex flex-col items-center justify-center"
+      >
+        <span className="font-display text-4xl font-bold tracking-tight">{consumed}</span>
+        <span className="text-text-subtle text-xs mt-0.5">of {target} kcal</span>
       </div>
-      <p className="text-sm text-text-subtle mt-2">
-        {remaining > 0 ? `${remaining} kcal remaining` : `${Math.abs(remaining)} kcal over`}
+      <p className="text-xs text-text-subtle mt-3 tracking-wide">
+        {remaining > 0 ? `${remaining} remaining` : `${Math.abs(remaining)} over`}
       </p>
     </div>
   );

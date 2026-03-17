@@ -1,58 +1,81 @@
 "use client";
 
-interface MacroBarsProps {
-  protein: { consumed: number; target: number };
-  carbs: { consumed: number; target: number };
-  fat: { consumed: number; target: number };
-  saturatedFat: { consumed: number; target: number };
+interface MacroData {
+  consumed: number;
+  target: number;
 }
 
-function Bar({
+interface MacroBarsProps {
+  protein: MacroData;
+  carbs: MacroData;
+  fat: MacroData;
+  fiber: MacroData;
+  saturatedFat: MacroData;
+}
+
+function MacroCard({
   label,
   consumed,
   target,
-  unit,
+  color,
   warn,
 }: {
   label: string;
   consumed: number;
   target: number;
-  unit: string;
+  color: string;
   warn?: boolean;
 }) {
-  const pct = Math.min((consumed / target) * 100, 100);
+  const pct = target > 0 ? Math.min((consumed / target) * 100, 100) : 0;
   const isOver = consumed > target;
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="text-sm text-text-subtle w-16">{label}</span>
-      <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+    <div className="bg-surface rounded-2xl p-4 flex flex-col gap-2.5">
+      <div className="flex justify-between items-baseline">
+        <span className="text-xs text-text-subtle uppercase tracking-wider">{label}</span>
+        <span className="text-xs text-text-subtle tabular-nums">{target}g</span>
+      </div>
+      <div className="flex items-baseline gap-1">
+        <span className="font-display text-2xl font-bold tracking-tight">{consumed}</span>
+        <span className="text-sm text-text-subtle">g</span>
+      </div>
+      <div className="h-1.5 bg-white rounded-full overflow-hidden">
         <div
-          className="h-full rounded-full transition-all duration-500"
+          className="h-full rounded-full transition-all duration-700 ease-out"
           style={{
             width: `${pct}%`,
-            backgroundColor: isOver && warn
-              ? "#EF4444"
-              : isOver
-                ? "#F59E0B"
-                : "#22C55E",
+            backgroundColor: isOver && warn ? "#F87171" : isOver ? "#FBBF24" : color,
           }}
         />
       </div>
-      <span className="text-sm tabular-nums w-24 text-right">
-        {consumed}{unit} / {target}{unit}
-      </span>
     </div>
   );
 }
 
-export function MacroBars({ protein, carbs, fat, saturatedFat }: MacroBarsProps) {
+export function MacroBars({ protein, carbs, fat, fiber, saturatedFat }: MacroBarsProps) {
   return (
-    <div className="flex flex-col gap-3">
-      <Bar label="Protein" consumed={protein.consumed} target={protein.target} unit="g" />
-      <Bar label="Carbs" consumed={carbs.consumed} target={carbs.target} unit="g" />
-      <Bar label="Fat" consumed={fat.consumed} target={fat.target} unit="g" />
-      <Bar label="Sat. Fat" consumed={saturatedFat.consumed} target={saturatedFat.target} unit="g" warn />
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <MacroCard label="Protein" consumed={protein.consumed} target={protein.target} color="#0A0A0A" />
+        <MacroCard label="Carbs" consumed={carbs.consumed} target={carbs.target} color="#8A8A8A" />
+        <MacroCard label="Fat" consumed={fat.consumed} target={fat.target} color="#404040" />
+        <MacroCard label="Fiber" consumed={fiber.consumed} target={fiber.target} color="#34D399" />
+      </div>
+      <div className="bg-surface rounded-2xl p-3 flex items-center gap-3">
+        <span className="text-xs text-text-subtle uppercase tracking-wider w-16">Sat. Fat</span>
+        <div className="flex-1 h-1.5 bg-white rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-700 ease-out"
+            style={{
+              width: `${Math.min((saturatedFat.consumed / saturatedFat.target) * 100, 100)}%`,
+              backgroundColor: saturatedFat.consumed > saturatedFat.target ? "#F87171" : "#404040",
+            }}
+          />
+        </div>
+        <span className="text-xs tabular-nums text-text-secondary">
+          {saturatedFat.consumed}/{saturatedFat.target}g
+        </span>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,9 @@
       "Read",
       "Edit",
       "Write",
-      "Glob"
+      "Glob",
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
     ]
   }
 }

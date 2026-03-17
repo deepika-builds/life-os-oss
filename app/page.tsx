@@ -24,10 +24,10 @@ export default function Home() {
 
   if (loading) {
     return (
-      <main className="px-6 pt-12">
+      <main className="px-6">
         <Header />
         <div className="flex items-center justify-center h-64">
-          <p className="text-text-subtle">Loading...</p>
+          <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
         </div>
       </main>
     );
@@ -35,12 +35,12 @@ export default function Home() {
 
   if (error || !data) {
     return (
-      <main className="px-6 pt-12">
+      <main className="px-6">
         <Header />
-        <div className="flex flex-col items-center justify-center h-64 gap-2">
-          <p className="text-text-subtle">
+        <div className="flex flex-col items-center justify-center h-64 gap-3">
+          <p className="text-text-subtle text-sm text-center max-w-xs">
             {error === "Failed to load"
-              ? "Set up your Notion databases and health profile to get started."
+              ? "Connect your Notion databases to get started."
               : error}
           </p>
         </div>
@@ -51,48 +51,52 @@ export default function Home() {
   const { nutrients, targets, meals } = data;
 
   return (
-    <main className="px-6 pb-24">
+    <main className="px-5 pb-28">
       <Header />
 
       {/* Calorie Ring */}
-      <div className="flex justify-center mt-4 relative">
+      <div className="flex justify-center mt-6">
         <CalorieRing consumed={nutrients.calories} target={targets.calories} />
       </div>
 
-      {/* Macro Bars */}
+      {/* Macro Cards */}
       <div className="mt-8">
-        <h2 className="text-sm text-text-subtle uppercase tracking-wide mb-3">
+        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Macros
         </h2>
         <MacroBars
           protein={{ consumed: nutrients.protein, target: targets.protein }}
           carbs={{ consumed: nutrients.carbs, target: targets.carbs }}
           fat={{ consumed: nutrients.fat, target: targets.fat }}
+          fiber={{ consumed: nutrients.fiber, target: targets.fiber }}
           saturatedFat={{ consumed: nutrients.saturatedFat, target: targets.saturatedFat }}
         />
       </div>
 
       {/* Meals logged today */}
       <div className="mt-8">
-        <h2 className="text-sm text-text-subtle uppercase tracking-wide mb-3">
-          Today&apos;s meals
+        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
+          Meals
         </h2>
         {meals.length === 0 ? (
-          <p className="text-sm text-text-subtle">No meals logged yet today.</p>
+          <div className="bg-surface rounded-2xl p-6 text-center">
+            <p className="text-text-subtle text-sm">No meals logged yet</p>
+            <p className="text-text-subtle text-xs mt-1">Tap Log to add your first meal</p>
+          </div>
         ) : (
           <div className="space-y-2">
             {meals.map((meal) => (
               <div
                 key={meal.id}
-                className="flex justify-between items-center border border-border rounded-lg px-4 py-3"
+                className="bg-surface rounded-2xl px-4 py-3.5 flex justify-between items-center transition-all duration-200 active:scale-[0.98]"
               >
                 <div>
-                  <p className="text-sm font-medium">{meal.mealType}</p>
-                  <p className="text-xs text-text-subtle">{meal.inputMethod}</p>
+                  <p className="text-sm font-semibold">{meal.mealType}</p>
+                  <p className="text-xs text-text-subtle mt-0.5">{meal.inputMethod}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-sm font-semibold">
-                    {meal.nutrients.calories} kcal
+                  <p className="font-display text-lg font-bold">
+                    {meal.nutrients.calories}
                   </p>
                   <p className="text-xs text-text-subtle">
                     {meal.nutrients.protein}g protein
@@ -104,10 +108,10 @@ export default function Home() {
         )}
       </div>
 
-      {/* Key micros */}
+      {/* Key Nutrients */}
       <div className="mt-8">
-        <h2 className="text-sm text-text-subtle uppercase tracking-wide mb-3">
-          Key nutrients
+        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
+          Nutrients
         </h2>
         <div className="grid grid-cols-3 gap-2">
           {[
@@ -115,17 +119,27 @@ export default function Home() {
             { label: "Calcium", value: nutrients.calcium, target: targets.calcium, unit: "mg" },
             { label: "B12", value: nutrients.b12, target: targets.b12, unit: "mcg" },
             { label: "Vit D", value: nutrients.vitaminD, target: targets.vitaminD, unit: "IU" },
-            { label: "Fiber", value: nutrients.fiber, target: targets.fiber, unit: "g" },
+            { label: "Zinc", value: nutrients.zinc, target: targets.zinc, unit: "mg" },
             { label: "Magnesium", value: nutrients.magnesium, target: targets.magnesium, unit: "mg" },
-          ].map(({ label, value, target, unit }) => (
-            <div key={label} className="bg-gray-50 rounded-lg p-3 text-center">
-              <p className="text-xs text-text-subtle">{label}</p>
-              <p className="text-sm font-semibold mt-1">
-                {value}
-                <span className="text-text-subtle font-normal">/{target}{unit}</span>
-              </p>
-            </div>
-          ))}
+          ].map(({ label, value, target, unit }) => {
+            const pct = target > 0 ? Math.min((value / target) * 100, 100) : 0;
+            return (
+              <div key={label} className="bg-surface rounded-2xl p-3 text-center">
+                <p className="text-[10px] text-text-subtle uppercase tracking-wider">{label}</p>
+                <p className="font-display text-lg font-bold mt-1">{value}</p>
+                <div className="h-1 bg-white rounded-full mt-2 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-700"
+                    style={{
+                      width: `${pct}%`,
+                      backgroundColor: pct >= 80 ? "#34D399" : pct >= 40 ? "#FBBF24" : "#F87171",
+                    }}
+                  />
+                </div>
+                <p className="text-[10px] text-text-subtle mt-1">{target}{unit}</p>
+              </div>
+            );
+          })}
         </div>
       </div>
     </main>
