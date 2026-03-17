@@ -30,6 +30,8 @@ export interface CycleStatus {
   phaseTotalDays: number;
   phases: { name: CyclePhase; startDay: number; endDay: number }[];
   recentCycles: { start: string; length: number; periodLength: number }[];
+  nextPeriodDate: string;
+  daysUntilPeriod: number;
 }
 
 // ── Helpers ──────────────────────────────────────────────
@@ -249,6 +251,12 @@ export function calculateCycleStatus(entries: CycleEntry[]): CycleStatus | null 
     periodLength: c.periodLength,
   }));
 
+  // Calculate next period prediction
+  const nextPeriodMs = periodStart.getTime() + avgCycleLength * 24 * 60 * 60 * 1000;
+  const nextPeriodDateObj = new Date(nextPeriodMs);
+  const nextPeriodDate = nextPeriodDateObj.toISOString().split("T")[0];
+  const daysUntilPeriod = Math.ceil((nextPeriodMs - today.getTime()) / (1000 * 60 * 60 * 24));
+
   return {
     currentPhase,
     cycleDay,
@@ -260,6 +268,8 @@ export function calculateCycleStatus(entries: CycleEntry[]): CycleStatus | null 
     phaseTotalDays,
     phases,
     recentCycles,
+    nextPeriodDate,
+    daysUntilPeriod,
   };
 }
 

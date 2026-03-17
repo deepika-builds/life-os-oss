@@ -14,6 +14,8 @@ interface CycleStatus {
   phaseTotalDays: number;
   phases: { name: CyclePhase; startDay: number; endDay: number }[];
   recentCycles: { start: string; length: number; periodLength: number }[];
+  nextPeriodDate: string;
+  daysUntilPeriod: number;
 }
 
 interface CycleTips {
@@ -144,6 +146,48 @@ export default function CyclePage() {
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* Next Period Prediction */}
+          <div
+            className={`rounded-2xl p-5 ${
+              status.daysUntilPeriod <= 0
+                ? "bg-phase-menstrual/10 border border-phase-menstrual/30"
+                : status.daysUntilPeriod <= 3
+                ? "bg-phase-ovulation/10 border border-phase-ovulation/30"
+                : "bg-surface"
+            }`}
+          >
+            <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-2">Next Period</h2>
+            {status.daysUntilPeriod > 0 ? (
+              <div>
+                <p className="font-display text-2xl font-bold tracking-tight">
+                  In ~{status.daysUntilPeriod} day{status.daysUntilPeriod !== 1 ? "s" : ""}
+                </p>
+                <p className="text-sm text-text-subtle mt-1">
+                  Expected around{" "}
+                  {new Date(status.nextPeriodDate).toLocaleDateString("en-US", {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </p>
+              </div>
+            ) : (
+              <div>
+                <p className="font-display text-2xl font-bold tracking-tight text-phase-menstrual">
+                  {Math.abs(status.daysUntilPeriod)} day{Math.abs(status.daysUntilPeriod) !== 1 ? "s" : ""} late
+                </p>
+                <p className="text-sm text-text-subtle mt-1">
+                  Was expected{" "}
+                  {new Date(status.nextPeriodDate).toLocaleDateString("en-US", {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Phase Timeline */}
