@@ -1,34 +1,59 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { CalorieRing } from "@/components/calorie-ring";
 import { MacroBars } from "@/components/macro-bars";
 import { StepsRing } from "@/components/steps-ring";
-import type { DailyTotals } from "@/lib/types";
+import type { DailyTotals, DailyNutritionLog, NutrientValues } from "@/lib/types";
 import type { FitnessEntry } from "@/lib/fitness";
+import { NUTRIENT_KEYS } from "@/lib/constants";
 
 interface FitnessData {
   today: FitnessEntry | null;
   week: FitnessEntry[];
 }
 
+function todayStr(): string {
+  return new Date().toISOString().split("T")[0];
+}
+
+function scaleNutrients(nutrients: NutrientValues, factor: number): NutrientValues {
+  const result = {} as Record<string, number>;
+  for (const key of NUTRIENT_KEYS) {
+    result[key] = Math.round((nutrients as unknown as Record<string, number>)[key] * factor * 10) / 10;
+  }
+  return result as unknown as NutrientValues;
+}
+
 export default function Home() {
+  const [selectedDate, setSelectedDate] = useState(todayStr);
   const [data, setData] = useState<DailyTotals | null>(null);
   const [fitness, setFitness] = useState<FitnessData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Expanded meal card state
+  const [expandedMealId, setExpandedMealId] = useState<string | null>(null);
+  const [editMultiplier, setEditMultiplier] = useState<number>(1);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  const loadData = useCallback((date: string) => {
+    setLoading(true);
+    setError(null);
+    setExpandedMealId(null);
+    setDeleteConfirmId(null);
+
     Promise.all([
-      fetch("/api/nutrition/today")
+      fetch(`/api/nutrition/today?date=${date}`)
         .then((r) => {
           if (!r.ok) throw new Error("Failed to load");
           return r.json();
         }),
-      fetch("/api/fitness")
-        .then((r) => r.ok ? r.json() : null)
+      fetch(`/api/fitness?date=${date}`)
+        .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
     ])
       .then(([nutritionData, fitnessData]) => {
@@ -39,10 +64,72 @@ export default function Home() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    loadData(selectedDate);
+  }, [selectedDate, loadData]);
+
+  const handleDateChange = (date: string) => {
+    setSelectedDate(date);
+  };
+
+  const toggleMealExpand = (mealId: string) => {
+    if (expandedMealId === mealId) {
+      setExpandedMealId(null);
+      setDeleteConfirmId(null);
+    } else {
+      setExpandedMealId(mealId);
+      setEditMultiplier(1);
+      setDeleteConfirmId(null);
+    }
+  };
+
+  const handleDeleteMeal = async (mealId: string) => {
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/nutrition/log/${mealId}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Delete failed");
+      loadData(selectedDate);
+    } catch {
+      // silently fail — user will see the meal still there
+    } finally {
+      setActionLoading(false);
+      setDeleteConfirmId(null);
+      setExpandedMealId(null);
+    }
+  };
+
+  const handleEditMeal = async (meal: DailyNutritionLog) => {
+    if (editMultiplier === 1) return; // no change
+    setActionLoading(true);
+    try {
+      const scaledNutrients = scaleNutrients(meal.nutrients, editMultiplier);
+      const res = await fetch(`/api/nutrition/log/${meal.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nutrients: scaledNutrients }),
+      });
+      if (!res.ok) throw new Error("Update failed");
+      loadData(selectedDate);
+    } catch {
+      // silently fail
+    } finally {
+      setActionLoading(false);
+      setExpandedMealId(null);
+    }
+  };
+
+  const QUICK_OPTIONS = [
+    { label: "¼", value: 0.25 },
+    { label: "½", value: 0.5 },
+    { label: "1×", value: 1 },
+    { label: "1½", value: 1.5 },
+    { label: "2×", value: 2 },
+  ];
+
   if (loading) {
     return (
       <main className="px-6">
-        <Header />
+        <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
         <div className="flex items-center justify-center h-64">
           <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
         </div>
@@ -53,7 +140,7 @@ export default function Home() {
   if (error || !data) {
     return (
       <main className="px-6">
-        <Header />
+        <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
         <div className="flex flex-col items-center justify-center h-64 gap-3">
           <p className="text-text-subtle text-sm text-center max-w-xs">
             {error === "Failed to load"
@@ -69,7 +156,7 @@ export default function Home() {
 
   return (
     <main className="px-5 pb-28">
-      <Header />
+      <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
 
       {/* Calorie Ring */}
       <div className="flex justify-center mt-6">
@@ -141,25 +228,127 @@ export default function Home() {
           </div>
         ) : (
           <div className="space-y-2">
-            {meals.map((meal) => (
-              <div
-                key={meal.id}
-                className="bg-surface rounded-2xl px-4 py-3.5 flex justify-between items-center transition-all duration-200 active:scale-[0.98]"
-              >
-                <div>
-                  <p className="text-sm font-semibold">{meal.mealType}</p>
-                  <p className="text-xs text-text-subtle mt-0.5">{meal.inputMethod}</p>
+            {meals.map((meal) => {
+              const isExpanded = expandedMealId === meal.id;
+              const isDeleting = deleteConfirmId === meal.id;
+
+              return (
+                <div key={meal.id} className="bg-surface rounded-2xl overflow-hidden transition-all duration-200">
+                  {/* Meal summary row */}
+                  <button
+                    onClick={() => toggleMealExpand(meal.id)}
+                    className="w-full px-4 py-3.5 flex justify-between items-center active:scale-[0.98] transition-transform"
+                  >
+                    <div className="text-left">
+                      <p className="text-sm font-semibold">{meal.mealType}</p>
+                      <p className="text-xs text-text-subtle mt-0.5">{meal.inputMethod}</p>
+                    </div>
+                    <div className="text-right flex items-center gap-2">
+                      <div>
+                        <p className="font-display text-lg font-bold">
+                          {meal.nutrients.calories}
+                        </p>
+                        <p className="text-xs text-text-subtle">
+                          {meal.nutrients.protein}g protein
+                        </p>
+                      </div>
+                      <svg
+                        className={`w-4 h-4 text-text-subtle transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <path d="M4 6L8 10L12 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                      </svg>
+                    </div>
+                  </button>
+
+                  {/* Expanded details */}
+                  {isExpanded && (
+                    <div className="px-4 pb-4 space-y-3">
+                      {/* Macro summary */}
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
+                        {(["protein", "carbs", "fat", "fiber"] as const).map((key) => (
+                          <div key={key} className="bg-white rounded-xl px-2 py-2">
+                            <p className="text-[10px] text-text-subtle capitalize">{key}</p>
+                            <p className="font-semibold mt-0.5">
+                              {meal.nutrients[key]}g
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Edit quantity */}
+                      <div>
+                        <p className="text-[10px] text-text-subtle uppercase tracking-wider mb-2">
+                          Adjust quantity
+                        </p>
+                        <div className="flex gap-1.5">
+                          {QUICK_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              onClick={() => setEditMultiplier(opt.value)}
+                              className={`flex-1 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 ${
+                                editMultiplier === opt.value
+                                  ? "bg-text-primary text-white"
+                                  : "bg-white text-text-secondary"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        {editMultiplier !== 1 && (
+                          <div className="flex items-center justify-between mt-2">
+                            <p className="text-xs text-text-subtle">
+                              New total: {Math.round(meal.nutrients.calories * editMultiplier)} kcal,{" "}
+                              {Math.round(meal.nutrients.protein * editMultiplier)}g protein
+                            </p>
+                            <button
+                              onClick={() => handleEditMeal(meal)}
+                              disabled={actionLoading}
+                              className="px-3 py-1.5 bg-text-primary text-white rounded-xl text-xs font-medium disabled:opacity-50"
+                            >
+                              {actionLoading ? "Saving..." : "Update"}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Delete */}
+                      <div className="pt-1">
+                        {isDeleting ? (
+                          <div className="flex items-center justify-between">
+                            <p className="text-xs text-text-subtle">Remove this meal?</p>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => setDeleteConfirmId(null)}
+                                className="px-3 py-1.5 bg-white rounded-xl text-xs font-medium text-text-secondary"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                onClick={() => handleDeleteMeal(meal.id)}
+                                disabled={actionLoading}
+                                className="px-3 py-1.5 bg-white rounded-xl text-xs font-medium text-status-red disabled:opacity-50"
+                              >
+                                {actionLoading ? "Deleting..." : "Confirm"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setDeleteConfirmId(meal.id)}
+                            className="text-xs text-status-red font-medium"
+                          >
+                            Delete meal
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="text-right">
-                  <p className="font-display text-lg font-bold">
-                    {meal.nutrients.calories}
-                  </p>
-                  <p className="text-xs text-text-subtle">
-                    {meal.nutrients.protein}g protein
-                  </p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

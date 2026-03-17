@@ -98,7 +98,7 @@ export function NutritionBreakdown({
                 </button>
               ))}
             </div>
-            {/* Custom grams input */}
+            {/* Serving size detail — secondary */}
             <div className="flex items-center gap-2 mt-2">
               <input
                 type="number"
@@ -109,9 +109,9 @@ export function NutritionBreakdown({
                     updateMultiplier(idx, grams / initialItems[idx].servingSize);
                   }
                 }}
-                className="w-20 bg-white rounded-xl px-3 py-1.5 text-sm text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
+                className="w-20 bg-white rounded-xl px-3 py-1.5 text-xs text-text-subtle text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
               />
-              <span className="text-xs text-text-subtle">grams</span>
+              <span className="text-[10px] text-text-subtle">Serving size (g)</span>
             </div>
           </div>
 
