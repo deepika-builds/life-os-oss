@@ -174,47 +174,39 @@ export default function Home() {
           fat={{ consumed: nutrients.fat, target: targets.fat }}
           fiber={{ consumed: nutrients.fiber, target: targets.fiber }}
           saturatedFat={{ consumed: nutrients.saturatedFat, target: targets.saturatedFat }}
+          meals={meals}
         />
       </div>
 
       {/* Fitness Summary */}
-      {fitness?.today && (
-        <Link href="/fitness" className="block mt-8">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-            Fitness
-          </h2>
-          <div className="bg-surface rounded-2xl p-5 flex items-center gap-6 transition-all duration-200 active:scale-[0.98]">
-            <StepsRing steps={fitness.today.steps} target={10_000} size={90} />
-            <div className="flex-1 space-y-2">
-              <div>
-                <p className="text-[10px] text-text-subtle uppercase tracking-wider">Active Cal</p>
-                <p className="font-display text-xl font-bold">{fitness.today.activeCalories}</p>
-              </div>
-              {fitness.today.workouts.length > 0 && (
-                <div>
-                  <p className="text-[10px] text-text-subtle uppercase tracking-wider">Workouts</p>
-                  <p className="text-sm text-text-secondary">
-                    {fitness.today.workouts.map((w) => w.type).join(", ")}
-                  </p>
-                </div>
-              )}
+      <Link href="/fitness" className="block mt-8">
+        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
+          Fitness
+        </h2>
+        <div className="grid grid-cols-2 gap-3">
+          {/* Steps box */}
+          <div className="bg-surface rounded-2xl p-4 flex flex-col items-center gap-2 transition-all duration-200 active:scale-[0.98]">
+            <StepsRing steps={fitness?.today?.steps ?? 0} target={10_000} size={80} />
+            <div className="text-center">
+              <p className="font-display text-xl font-bold">{fitness?.today?.steps ?? 0}</p>
+              <p className="text-[10px] text-text-subtle uppercase tracking-wider">Steps</p>
             </div>
-            <span className="text-text-subtle text-lg">&rsaquo;</span>
           </div>
-        </Link>
-      )}
-
-      {!fitness?.today && (
-        <Link href="/fitness" className="block mt-8">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-            Fitness
-          </h2>
-          <div className="bg-surface rounded-2xl p-6 text-center transition-all duration-200 active:scale-[0.98]">
-            <p className="text-text-subtle text-sm">No fitness data yet</p>
-            <p className="text-text-subtle text-xs mt-1">Tap to log steps and workouts</p>
+          {/* Active Calories box */}
+          <div className="bg-surface rounded-2xl p-4 flex flex-col justify-between transition-all duration-200 active:scale-[0.98]">
+            <p className="text-xs text-text-subtle uppercase tracking-wider">Active Cal</p>
+            <p className="font-display text-3xl font-bold mt-2">{fitness?.today?.activeCalories ?? 0}</p>
+            {fitness?.today?.workouts && fitness.today.workouts.length > 0 && (
+              <p className="text-xs text-text-secondary mt-2">
+                {fitness.today.workouts.map((w) => w.type).join(", ")}
+              </p>
+            )}
+            {(!fitness?.today?.workouts || fitness.today.workouts.length === 0) && (
+              <p className="text-xs text-text-subtle mt-2">No workouts yet</p>
+            )}
           </div>
-        </Link>
-      )}
+        </div>
+      </Link>
 
       {/* Meals logged today */}
       <div className="mt-8">
