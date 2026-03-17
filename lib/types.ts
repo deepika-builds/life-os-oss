@@ -49,7 +49,7 @@ export interface AnalyzedFood {
 }
 
 export interface FoodAnalysisResult {
-  items: AnalyzedFood[]; rawInput: string; inputMethod: "Voice" | "Manual";
+  items: AnalyzedFood[]; rawInput: string; inputMethod: "Voice" | "Manual" | "Image";
 }
 
 export interface LogMealRequest {

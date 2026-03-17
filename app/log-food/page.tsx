@@ -4,10 +4,11 @@ import { useState, useEffect } from "react";
 import { VoiceInput } from "@/components/voice-input";
 import { FoodLogForm } from "@/components/food-log-form";
 import { QuickLogGrid } from "@/components/quick-log-grid";
+import { ImageInput } from "@/components/image-input";
 import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 
-type Tab = "manual" | "voice" | "quick";
+type Tab = "manual" | "voice" | "quick" | "photo";
 type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey";
 
 export default function LogFoodPage() {
@@ -56,6 +57,11 @@ export default function LogFoodPage() {
     }
   };
 
+  const handleImageResult = (items: AnalyzedFood[]) => {
+    setAnalyzed(items);
+    setSaveFlags(items.map(() => false));
+  };
+
   const handleQuickLog = (food: FoodItem) => {
     setAnalyzed([
       {
@@ -82,7 +88,7 @@ export default function LogFoodPage() {
         body: JSON.stringify({
           date: today,
           mealType,
-          inputMethod: tab === "voice" ? "Voice" : tab === "quick" ? "Quick Log" : "Manual",
+          inputMethod: tab === "voice" ? "Voice" : tab === "quick" ? "Quick Log" : tab === "photo" ? "Image" : "Manual",
           items: analyzed.map((item, idx) => ({
             foodItemId: item.matchedFoodId,
             name: item.name,
@@ -115,6 +121,7 @@ export default function LogFoodPage() {
     { key: "manual", label: "Type" },
     { key: "voice", label: "Voice" },
     { key: "quick", label: "Quick" },
+    { key: "photo", label: "Photo" },
   ];
 
   return (
@@ -185,6 +192,9 @@ export default function LogFoodPage() {
           )}
           {tab === "quick" && (
             <QuickLogGrid foods={savedFoods} onSelect={handleQuickLog} />
+          )}
+          {tab === "photo" && (
+            <ImageInput onResult={handleImageResult} disabled={isAnalyzing} />
           )}
         </>
       )}
