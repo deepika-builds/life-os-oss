@@ -60,15 +60,34 @@ function parseWorkouts(raw: string): Workout[] {
   }
 }
 
+function getSelect(props: Props, name: string): string {
+  const p = props[name];
+  if (p?.type === "select" && p.select) return p.select.name;
+  return "";
+}
+
 function parseEntry(page: { id: string; properties: Props }): FitnessEntry {
   const p = page.properties;
+  const workoutType = getSelect(p, "Workout Type");
+  const workoutDuration = getNumber(p, "Workout Duration (min)");
+  const workouts: Workout[] = [];
+  if (workoutType) {
+    workouts.push({
+      type: workoutType as WorkoutType,
+      duration: workoutDuration,
+      calories: getNumber(p, "Total Calories Burned"),
+      avgHeartRate: getNumber(p, "Avg Heart Rate") || undefined,
+      maxHeartRate: getNumber(p, "Max Heart Rate") || undefined,
+    });
+  }
+
   return {
     id: page.id,
     date: getDate(p, "Date") ?? "",
     steps: getNumber(p, "Steps"),
     activeCalories: getNumber(p, "Active Calories"),
     restingCalories: getNumber(p, "Resting Calories"),
-    workouts: parseWorkouts(getText(p, "Workouts JSON")),
+    workouts,
     moveRingPercent: getNumber(p, "Move Ring %"),
     exerciseRingPercent: getNumber(p, "Exercise Ring %"),
     standRingPercent: getNumber(p, "Stand Ring %"),
@@ -133,18 +152,28 @@ export async function createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Pro
   // Check if entry exists for this date
   const existing = await getTodayFitness(data.date);
 
+  // First workout goes into the dedicated fields; rest stored as notes
+  const firstWorkout = data.workouts?.[0];
+
   const properties: Record<string, unknown> = {
     Name: { title: [{ text: { content: `Fitness ${data.date}` } }] },
     Date: { date: { start: data.date } },
     Steps: { number: data.steps },
     "Active Calories": { number: data.activeCalories },
     "Resting Calories": { number: data.restingCalories },
-    "Workouts JSON": { rich_text: [{ text: { content: JSON.stringify(data.workouts) } }] },
+    "Total Calories Burned": { number: data.activeCalories + data.restingCalories },
     "Move Ring %": { number: data.moveRingPercent },
     "Exercise Ring %": { number: data.exerciseRingPercent },
     "Stand Ring %": { number: data.standRingPercent },
     "VO2 Max": { number: data.vo2Max },
   };
+
+  if (firstWorkout) {
+    properties["Workout Type"] = { select: { name: firstWorkout.type } };
+    properties["Workout Duration (min)"] = { number: firstWorkout.duration };
+    if (firstWorkout.avgHeartRate) properties["Avg Heart Rate"] = { number: firstWorkout.avgHeartRate };
+    if (firstWorkout.maxHeartRate) properties["Max Heart Rate"] = { number: firstWorkout.maxHeartRate };
+  }
 
   let id: string;
 
