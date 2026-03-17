@@ -1,0 +1,95 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  getCycleEntries,
+  calculateCycleStatus,
+  getPhaseTips,
+  createCycleEntry,
+  updateCycleEntry,
+} from "@/lib/cycle";
+
+export async function GET() {
+  try {
+    const entries = await getCycleEntries(10);
+    const status = calculateCycleStatus(entries);
+
+    if (!status) {
+      return NextResponse.json({ status: null, tips: null, entries: [] });
+    }
+
+    const tips = getPhaseTips(status.currentPhase);
+    return NextResponse.json({ status, tips, entries: entries.slice(0, 3) });
+  } catch (error) {
+    console.error("Cycle GET error:", error);
+    return NextResponse.json({ error: "Failed to fetch cycle data" }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { action } = body;
+
+    if (action === "period_started") {
+      const entries = await getCycleEntries(2);
+      const today = new Date().toISOString().split("T")[0];
+
+      // Calculate cycle length for previous cycle
+      let cycleNumber = 1;
+      if (entries.length > 0) {
+        const prev = entries[0];
+        cycleNumber = prev.cycleNumber + 1;
+
+        // Update previous cycle with its cycle length
+        if (prev.periodStart) {
+          const prevStart = new Date(prev.periodStart);
+          const todayDate = new Date(today);
+          const cycleLength = Math.floor(
+            (todayDate.getTime() - prevStart.getTime()) / (1000 * 60 * 60 * 24)
+          );
+          await updateCycleEntry(prev.id, { cycleLength });
+        }
+      }
+
+      const id = await createCycleEntry({
+        cycleNumber,
+        periodStart: today,
+        periodEnd: null,
+        periodLength: 0,
+        cycleLength: 0,
+        currentPhase: "Menstrual",
+        symptoms: [],
+        notes: "",
+      });
+
+      return NextResponse.json({ id, cycleNumber });
+    }
+
+    if (action === "period_ended") {
+      const entries = await getCycleEntries(1);
+      if (entries.length === 0) {
+        return NextResponse.json({ error: "No active cycle found" }, { status: 400 });
+      }
+
+      const current = entries[0];
+      const today = new Date().toISOString().split("T")[0];
+      const startDate = new Date(current.periodStart);
+      const endDate = new Date(today);
+      const periodLength = Math.floor(
+        (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
+      ) + 1;
+
+      await updateCycleEntry(current.id, {
+        periodEnd: today,
+        periodLength,
+        currentPhase: "Follicular",
+      });
+
+      return NextResponse.json({ periodEnd: today, periodLength });
+    }
+
+    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+  } catch (error) {
+    console.error("Cycle POST error:", error);
+    return NextResponse.json({ error: "Failed to update cycle" }, { status: 500 });
+  }
+}
