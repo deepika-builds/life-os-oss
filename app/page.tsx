@@ -1,23 +1,40 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { CalorieRing } from "@/components/calorie-ring";
 import { MacroBars } from "@/components/macro-bars";
+import { StepsRing } from "@/components/steps-ring";
 import type { DailyTotals } from "@/lib/types";
+import type { FitnessEntry } from "@/lib/fitness";
+
+interface FitnessData {
+  today: FitnessEntry | null;
+  week: FitnessEntry[];
+}
 
 export default function Home() {
   const [data, setData] = useState<DailyTotals | null>(null);
+  const [fitness, setFitness] = useState<FitnessData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/nutrition/today")
-      .then((r) => {
-        if (!r.ok) throw new Error("Failed to load");
-        return r.json();
+    Promise.all([
+      fetch("/api/nutrition/today")
+        .then((r) => {
+          if (!r.ok) throw new Error("Failed to load");
+          return r.json();
+        }),
+      fetch("/api/fitness")
+        .then((r) => r.ok ? r.json() : null)
+        .catch(() => null),
+    ])
+      .then(([nutritionData, fitnessData]) => {
+        setData(nutritionData);
+        setFitness(fitnessData);
       })
-      .then(setData)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -72,6 +89,45 @@ export default function Home() {
           saturatedFat={{ consumed: nutrients.saturatedFat, target: targets.saturatedFat }}
         />
       </div>
+
+      {/* Fitness Summary */}
+      {fitness?.today && (
+        <Link href="/fitness" className="block mt-8">
+          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
+            Fitness
+          </h2>
+          <div className="bg-surface rounded-2xl p-5 flex items-center gap-6 transition-all duration-200 active:scale-[0.98]">
+            <StepsRing steps={fitness.today.steps} target={10_000} size={90} />
+            <div className="flex-1 space-y-2">
+              <div>
+                <p className="text-[10px] text-text-subtle uppercase tracking-wider">Active Cal</p>
+                <p className="font-display text-xl font-bold">{fitness.today.activeCalories}</p>
+              </div>
+              {fitness.today.workouts.length > 0 && (
+                <div>
+                  <p className="text-[10px] text-text-subtle uppercase tracking-wider">Workouts</p>
+                  <p className="text-sm text-text-secondary">
+                    {fitness.today.workouts.map((w) => w.type).join(", ")}
+                  </p>
+                </div>
+              )}
+            </div>
+            <span className="text-text-subtle text-lg">&rsaquo;</span>
+          </div>
+        </Link>
+      )}
+
+      {!fitness?.today && (
+        <Link href="/fitness" className="block mt-8">
+          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
+            Fitness
+          </h2>
+          <div className="bg-surface rounded-2xl p-6 text-center transition-all duration-200 active:scale-[0.98]">
+            <p className="text-text-subtle text-sm">No fitness data yet</p>
+            <p className="text-text-subtle text-xs mt-1">Tap to log steps and workouts</p>
+          </div>
+        </Link>
+      )}
 
       {/* Meals logged today */}
       <div className="mt-8">
