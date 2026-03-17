@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { VoiceInput } from "@/components/voice-input";
 import { FoodLogForm } from "@/components/food-log-form";
 import { QuickLogGrid } from "@/components/quick-log-grid";
@@ -8,7 +8,7 @@ import { ImageInput } from "@/components/image-input";
 import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 
-type Tab = "manual" | "voice" | "quick" | "photo";
+type Tab = "manual" | "voice" | "quick" | "photo" | "search";
 type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey";
 
 export default function LogFoodPage() {
@@ -20,6 +20,10 @@ export default function LogFoodPage() {
   const [saveFlags, setSaveFlags] = useState<boolean[]>([]);
   const [savedFoods, setSavedFoods] = useState<FoodItem[]>([]);
   const [success, setSuccess] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<AnalyzedFood[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const searchTimeout = useRef<NodeJS.Timeout | null>(null);
 
   // Load saved foods for quick log
   useEffect(() => {
@@ -62,6 +66,37 @@ export default function LogFoodPage() {
     setSaveFlags(items.map(() => false));
   };
 
+  const debouncedSearch = useCallback((query: string) => {
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    if (!query.trim()) {
+      setSearchResults([]);
+      setIsSearching(false);
+      return;
+    }
+    setIsSearching(true);
+    searchTimeout.current = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/foods/search?q=${encodeURIComponent(query.trim())}`);
+        const data: AnalyzedFood[] = await res.json();
+        setSearchResults(data);
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 500);
+  }, []);
+
+  const handleSearchInput = (value: string) => {
+    setSearchQuery(value);
+    debouncedSearch(value);
+  };
+
+  const handleSearchSelect = (item: AnalyzedFood) => {
+    setAnalyzed([item]);
+    setSaveFlags([!item.matchedFoodId]);
+  };
+
   const handleQuickLog = (food: FoodItem) => {
     setAnalyzed([
       {
@@ -88,7 +123,7 @@ export default function LogFoodPage() {
         body: JSON.stringify({
           date: today,
           mealType,
-          inputMethod: tab === "voice" ? "Voice" : tab === "quick" ? "Quick Log" : tab === "photo" ? "Image" : "Manual",
+          inputMethod: tab === "voice" ? "Voice" : tab === "quick" || tab === "search" ? "Quick Log" : tab === "photo" ? "Image" : "Manual",
           items: analyzed.map((item, idx) => ({
             foodItemId: item.matchedFoodId,
             name: item.name,
@@ -121,6 +156,7 @@ export default function LogFoodPage() {
     { key: "manual", label: "Type" },
     { key: "voice", label: "Voice" },
     { key: "quick", label: "Quick" },
+    { key: "search", label: "Search" },
     { key: "photo", label: "Photo" },
   ];
 
@@ -192,6 +228,70 @@ export default function LogFoodPage() {
           )}
           {tab === "quick" && (
             <QuickLogGrid foods={savedFoods} onSelect={handleQuickLog} />
+          )}
+          {tab === "search" && (
+            <div className="space-y-4">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => handleSearchInput(e.target.value)}
+                placeholder="Search any food (e.g. paneer tikka, masala dosa)..."
+                className="w-full bg-surface rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-1 focus:ring-text-primary placeholder:text-text-subtle"
+                autoFocus
+              />
+              {isSearching && (
+                <div className="flex items-center justify-center py-8">
+                  <div className="w-5 h-5 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
+                  <span className="ml-2 text-sm text-text-subtle">Searching...</span>
+                </div>
+              )}
+              {!isSearching && searchResults.length > 0 && (
+                <div className="space-y-2">
+                  {searchResults.map((item, i) => (
+                    <button
+                      key={`${item.name}-${i}`}
+                      onClick={() => handleSearchSelect(item)}
+                      className="w-full bg-surface rounded-2xl p-4 text-left transition-all active:scale-[0.98]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-semibold flex items-center gap-1.5">
+                            {item.name}
+                            {item.matchedFoodId && (
+                              <span className="text-status-green text-xs" title="Saved in your library">
+                                &#10003;
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-xs text-text-subtle mt-0.5">
+                            {item.portionDescription} &middot; {item.servingSize}g
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-bold">{item.nutrients.calories}</p>
+                          <p className="text-[10px] text-text-subtle">kcal</p>
+                        </div>
+                      </div>
+                      <div className="flex gap-3 mt-2 text-[10px] text-text-subtle">
+                        <span>P: {item.nutrients.protein}g</span>
+                        <span>C: {item.nutrients.carbs}g</span>
+                        <span>F: {item.nutrients.fat}g</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!isSearching && searchQuery.trim() && searchResults.length === 0 && (
+                <p className="text-sm text-text-subtle text-center py-8">
+                  No results found. Try a different search term.
+                </p>
+              )}
+              {!searchQuery.trim() && (
+                <p className="text-sm text-text-subtle text-center py-8">
+                  Search for any food to get nutrition estimates powered by AI.
+                </p>
+              )}
+            </div>
           )}
           {tab === "photo" && (
             <ImageInput onResult={handleImageResult} disabled={isAnalyzing} />
