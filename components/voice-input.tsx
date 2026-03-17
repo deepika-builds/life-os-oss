@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 
 interface VoiceInputProps {
   onResult: (text: string) => void;
@@ -10,7 +10,20 @@ interface VoiceInputProps {
 export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState("");
+  const [speechSupported, setSpeechSupported] = useState<boolean | null>(null);
+  const [useTextInput, setUseTextInput] = useState(false);
+  const [textValue, setTextValue] = useState("");
   const recognitionRef = useRef<any>(null);
+
+  useEffect(() => {
+    const SpeechRecognition =
+      (window as any).SpeechRecognition ||
+      (window as any).webkitSpeechRecognition;
+    setSpeechSupported(!!SpeechRecognition);
+    if (!SpeechRecognition) {
+      setUseTextInput(true);
+    }
+  }, []);
 
   const startListening = () => {
     const SpeechRecognition =
@@ -18,7 +31,7 @@ export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
       (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert("Voice input is not supported in this browser. Please type instead.");
+      setUseTextInput(true);
       return;
     }
 
@@ -60,6 +73,55 @@ export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
     }
   };
 
+  const handleTextSubmit = () => {
+    if (textValue.trim()) {
+      onResult(textValue.trim());
+      setTextValue("");
+    }
+  };
+
+  // Still loading detection
+  if (speechSupported === null) {
+    return null;
+  }
+
+  // Text input mode (fallback or toggled)
+  if (useTextInput) {
+    return (
+      <div className="flex flex-col gap-4">
+        {!speechSupported && (
+          <p className="text-xs text-text-subtle text-center">
+            Voice input is not supported in this browser — type instead
+          </p>
+        )}
+        <textarea
+          value={textValue}
+          onChange={(e) => setTextValue(e.target.value)}
+          placeholder="Describe what you ate, e.g. '2 idli with sambar and coconut chutney'"
+          rows={3}
+          disabled={disabled}
+          className="w-full bg-surface rounded-2xl p-4 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-text-primary/20 placeholder:text-text-subtle"
+        />
+        <button
+          onClick={handleTextSubmit}
+          disabled={disabled || !textValue.trim()}
+          className="w-full py-3 bg-text-primary text-white rounded-2xl text-sm font-medium disabled:opacity-50"
+        >
+          {disabled ? "Analyzing..." : "Analyze"}
+        </button>
+        {speechSupported && (
+          <button
+            onClick={() => setUseTextInput(false)}
+            className="text-xs text-text-subtle underline text-center"
+          >
+            Switch to voice input
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // Voice input mode
   return (
     <div className="flex flex-col items-center gap-4">
       <button
@@ -81,6 +143,12 @@ export function VoiceInput({ onResult, disabled }: VoiceInputProps) {
           <p className="text-sm">{transcript}</p>
         </div>
       )}
+      <button
+        onClick={() => setUseTextInput(true)}
+        className="text-xs text-text-subtle underline"
+      >
+        Type instead
+      </button>
     </div>
   );
 }
