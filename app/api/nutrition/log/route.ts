@@ -10,9 +10,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "date, mealType, and items are required" }, { status: 400 });
     }
     const totalNutrients = sumNutrients(body.items.map((item) => item.nutrients));
+    // Build a readable name from the food items
+    const foodNames = body.items.map((item) => item.name).join(", ");
     const logId = await createDailyLog({
       date: body.date, mealType: body.mealType, inputMethod: body.inputMethod,
-      nutrients: totalNutrients, hungerLevel: body.hungerLevel, notes: body.notes,
+      nutrients: totalNutrients, hungerLevel: body.hungerLevel,
+      notes: body.notes,
+      name: foodNames,
     });
     const itemIds: string[] = [];
     for (const item of body.items) {

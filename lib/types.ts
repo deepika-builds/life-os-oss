@@ -24,7 +24,8 @@ export interface MealLogItem {
 }
 
 export interface DailyNutritionLog {
-  id: string; date: string; mealType: "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey";
+  id: string; date: string; name?: string;
+  mealType: "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey";
   inputMethod: "Voice" | "Image" | "Quick Log" | "Manual";
   nutrients: NutrientValues; hungerLevel?: 1 | 2 | 3 | 4 | 5;
   notes?: string; items?: MealLogItem[];

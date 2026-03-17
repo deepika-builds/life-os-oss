@@ -239,9 +239,11 @@ export default function Home() {
                     onClick={() => toggleMealExpand(meal.id)}
                     className="w-full px-4 py-3.5 flex justify-between items-center active:scale-[0.98] transition-transform"
                   >
-                    <div className="text-left">
-                      <p className="text-sm font-semibold">{meal.mealType}</p>
-                      <p className="text-xs text-text-subtle mt-0.5">{meal.inputMethod}</p>
+                    <div className="text-left flex-1 min-w-0 mr-3">
+                      <p className="text-sm font-semibold truncate">
+                        {meal.name || meal.mealType}
+                      </p>
+                      <p className="text-xs text-text-subtle mt-0.5">{meal.mealType}</p>
                     </div>
                     <div className="text-right flex items-center gap-2">
                       <div>

@@ -164,6 +164,7 @@ export async function createDailyLog(
   log: Omit<DailyNutritionLog, "id" | "items">
 ): Promise<string> {
   const properties: Record<string, unknown> = {
+    Name: { title: [{ text: { content: log.name || `${log.mealType}` } }] },
     Date: { date: { start: log.date } },
     "Meal Type": { select: { name: log.mealType } },
     "Input Method": { select: { name: log.inputMethod } },
@@ -236,6 +237,7 @@ export async function getTodayNutrition(
     logs.push({
       id: page.id,
       date,
+      name: getText(p, "Name") || undefined,
       mealType: getSelect(p, "Meal Type") as DailyNutritionLog["mealType"],
       inputMethod: getSelect(p, "Input Method") as DailyNutritionLog["inputMethod"],
       nutrients: nutrientsFromProps(p),
