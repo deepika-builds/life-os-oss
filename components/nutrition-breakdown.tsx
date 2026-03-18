@@ -52,13 +52,7 @@ export function NutritionBreakdown({
     });
   };
 
-  const QUICK_OPTIONS = [
-    { label: "¼", value: 0.25 },
-    { label: "½", value: 0.5 },
-    { label: "1×", value: 1 },
-    { label: "1½", value: 1.5 },
-    { label: "2×", value: 2 },
-  ];
+  const QUANTITY_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
   return (
     <div className="space-y-4">
@@ -83,23 +77,21 @@ export function NutritionBreakdown({
           {/* Quantity adjuster */}
           <div>
             <p className="text-[10px] text-text-subtle uppercase tracking-wider mb-2">Quantity</p>
-            <div className="flex gap-1.5">
-              {QUICK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  onClick={() => updateMultiplier(idx, opt.value)}
-                  className={`flex-1 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 ${
-                    multipliers[idx] === opt.value
-                      ? "bg-text-primary text-white"
-                      : "bg-white text-text-secondary"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            {/* Serving size detail — secondary */}
-            <div className="flex items-center gap-2 mt-2">
+            <div className="flex items-center gap-2">
+              <select
+                value={QUANTITY_OPTIONS.includes(multipliers[idx]) ? multipliers[idx] : ""}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (val > 0) updateMultiplier(idx, val);
+                }}
+                className="flex-1 bg-white rounded-xl px-3 py-2 text-xs font-medium text-text-secondary focus:outline-none focus:ring-1 focus:ring-text-primary appearance-none"
+              >
+                {QUANTITY_OPTIONS.map((v) => (
+                  <option key={v} value={v}>
+                    {v === 1 ? "1x" : v < 1 ? `${v}x` : `${v}x`}
+                  </option>
+                ))}
+              </select>
               <input
                 type="number"
                 value={Math.round(initialItems[idx].servingSize * multipliers[idx])}
@@ -109,9 +101,9 @@ export function NutritionBreakdown({
                     updateMultiplier(idx, grams / initialItems[idx].servingSize);
                   }
                 }}
-                className="w-20 bg-white rounded-xl px-3 py-1.5 text-xs text-text-subtle text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
+                className="w-20 bg-white rounded-xl px-3 py-2 text-xs text-text-subtle text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
               />
-              <span className="text-[10px] text-text-subtle">Serving size (g)</span>
+              <span className="text-[10px] text-text-subtle whitespace-nowrap">g</span>
             </div>
           </div>
 

@@ -213,6 +213,52 @@ export default function Home() {
         <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Meals
         </h2>
+
+        {/* Calorie split by meal type */}
+        {meals.length > 0 && (() => {
+          const totalCal = meals.reduce((s, m) => s + m.nutrients.calories, 0);
+          if (totalCal === 0) return null;
+          const MEAL_COLORS: Record<string, string> = {
+            Breakfast: "#404040",
+            Lunch: "#6b6b6b",
+            Dinner: "#999999",
+            Snack: "#bbbbbb",
+            Supplement: "#d9d9d9",
+          };
+          const groups: { type: string; cal: number; pct: number }[] = [];
+          const byType: Record<string, number> = {};
+          for (const m of meals) {
+            byType[m.mealType] = (byType[m.mealType] || 0) + m.nutrients.calories;
+          }
+          for (const [type, cal] of Object.entries(byType)) {
+            groups.push({ type, cal, pct: Math.round((cal / totalCal) * 100) });
+          }
+          return (
+            <div className="mb-4">
+              <div className="flex h-2.5 rounded-full overflow-hidden">
+                {groups.map((g) => (
+                  <div
+                    key={g.type}
+                    style={{ width: `${g.pct}%`, backgroundColor: MEAL_COLORS[g.type] || "#ccc" }}
+                    className="transition-all duration-500"
+                  />
+                ))}
+              </div>
+              <div className="flex gap-3 mt-1.5 flex-wrap">
+                {groups.map((g) => (
+                  <span key={g.type} className="flex items-center gap-1 text-[10px] text-text-subtle">
+                    <span
+                      className="w-2 h-2 rounded-full inline-block"
+                      style={{ backgroundColor: MEAL_COLORS[g.type] || "#ccc" }}
+                    />
+                    {g.type} {g.pct}%
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {meals.length === 0 ? (
           <div className="bg-surface rounded-2xl p-6 text-center">
             <p className="text-text-subtle text-sm">No meals logged yet</p>
@@ -280,6 +326,14 @@ export default function Home() {
                           {meal.name || meal.mealType}
                         </p>
                         <p className="text-xs text-text-subtle mt-0.5">{meal.mealType}</p>
+                        {meal.items && meal.items.length > 0 && (
+                          <p className="text-[10px] text-text-subtle mt-0.5 truncate">
+                            {meal.items.map((it) => {
+                              const qty = it.quantity !== 1 ? `${it.quantity}x ` : "";
+                              return `${qty}${it.portionDescription || it.foodItem?.customPortion || ""}`;
+                            }).filter(Boolean).join(" + ")}
+                          </p>
+                        )}
                       </div>
                       <div className="text-right flex items-center gap-2">
                         <div>

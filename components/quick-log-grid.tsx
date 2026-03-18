@@ -6,11 +6,12 @@ import { MealCard } from "./meal-card";
 
 interface QuickLogGridProps {
   foods: FoodItem[];
-  onSelect: (food: FoodItem) => void;
+  onSelectMultiple: (foods: FoodItem[]) => void;
 }
 
-export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
+export function QuickLogGrid({ foods, onSelectMultiple }: QuickLogGridProps) {
   const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const filtered = useMemo(() => {
     if (!search.trim()) return foods;
@@ -22,8 +23,30 @@ export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
   const regulars = filtered.filter((f) => f.frequency === "Regular");
   const rest = filtered.filter((f) => f.frequency === "Occasional");
 
+  const toggleItem = (food: FoodItem) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(food.id)) {
+        next.delete(food.id);
+      } else {
+        next.add(food.id);
+      }
+      return next;
+    });
+  };
+
+  const handleLogSelected = () => {
+    const selectedFoods = foods.filter((f) => selected.has(f.id));
+    if (selectedFoods.length > 0) {
+      onSelectMultiple(selectedFoods);
+      setSelected(new Set());
+    }
+  };
+
+  const selectedCount = selected.size;
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-20">
       <input
         type="text"
         value={search}
@@ -39,7 +62,12 @@ export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
           </p>
           <div className="grid grid-cols-2 gap-2">
             {staples.map((f) => (
-              <MealCard key={f.id} food={f} onSelect={onSelect} />
+              <MealCard
+                key={f.id}
+                food={f}
+                onToggle={toggleItem}
+                selected={selected.has(f.id)}
+              />
             ))}
           </div>
         </div>
@@ -51,7 +79,12 @@ export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
           </p>
           <div className="grid grid-cols-2 gap-2">
             {regulars.map((f) => (
-              <MealCard key={f.id} food={f} onSelect={onSelect} />
+              <MealCard
+                key={f.id}
+                food={f}
+                onToggle={toggleItem}
+                selected={selected.has(f.id)}
+              />
             ))}
           </div>
         </div>
@@ -63,7 +96,12 @@ export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
           </p>
           <div className="grid grid-cols-2 gap-2">
             {rest.map((f) => (
-              <MealCard key={f.id} food={f} onSelect={onSelect} />
+              <MealCard
+                key={f.id}
+                food={f}
+                onToggle={toggleItem}
+                selected={selected.has(f.id)}
+              />
             ))}
           </div>
         </div>
@@ -77,6 +115,18 @@ export function QuickLogGrid({ foods, onSelect }: QuickLogGridProps) {
         <p className="text-sm text-text-subtle text-center py-8">
           No foods matching &ldquo;{search}&rdquo;
         </p>
+      )}
+
+      {/* Floating log button */}
+      {selectedCount > 0 && (
+        <div className="fixed bottom-24 left-0 right-0 flex justify-center z-50 px-6">
+          <button
+            onClick={handleLogSelected}
+            className="w-full max-w-md py-3.5 bg-text-primary text-white rounded-2xl text-sm font-medium shadow-lg active:scale-[0.98] transition-transform"
+          >
+            Log {selectedCount} {selectedCount === 1 ? "item" : "items"}
+          </button>
+        </div>
       )}
     </div>
   );

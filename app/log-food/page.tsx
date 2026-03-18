@@ -9,7 +9,7 @@ import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 
 type Tab = "manual" | "voice" | "quick" | "photo" | "search";
-type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Whey" | "Supplement";
+type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Supplement";
 
 export default function LogFoodPage() {
   const [tab, setTab] = useState<Tab>("manual");
@@ -97,19 +97,18 @@ export default function LogFoodPage() {
     setSaveFlags([!item.matchedFoodId]);
   };
 
-  const handleQuickLog = (food: FoodItem) => {
-    setAnalyzed([
-      {
-        name: food.name,
-        quantity: 1,
-        portionDescription: food.customPortion,
-        servingSize: food.servingSize,
-        nutrients: food.nutrients,
-        confidence: "high" as const,
-        matchedFoodId: food.id,
-      },
-    ]);
-    setSaveFlags([false]);
+  const handleQuickLogMultiple = (foods: FoodItem[]) => {
+    const items: AnalyzedFood[] = foods.map((food) => ({
+      name: food.name,
+      quantity: 1,
+      portionDescription: food.customPortion,
+      servingSize: food.servingSize,
+      nutrients: food.nutrients,
+      confidence: "high" as const,
+      matchedFoodId: food.id,
+    }));
+    setAnalyzed(items);
+    setSaveFlags(items.map(() => false));
   };
 
   const confirmLog = async (adjustedItems?: AnalyzedFood[]) => {
@@ -152,7 +151,7 @@ export default function LogFoodPage() {
     }
   };
 
-  const MEAL_TYPES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack", "Whey", "Supplement"];
+  const MEAL_TYPES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack", "Supplement"];
   const TABS: { key: Tab; label: string }[] = [
     { key: "manual", label: "Type" },
     { key: "voice", label: "Voice" },
@@ -228,7 +227,7 @@ export default function LogFoodPage() {
             <VoiceInput onResult={analyzeText} disabled={isAnalyzing} />
           )}
           {tab === "quick" && (
-            <QuickLogGrid foods={savedFoods} onSelect={handleQuickLog} />
+            <QuickLogGrid foods={savedFoods} onSelectMultiple={handleQuickLogMultiple} />
           )}
           {tab === "search" && (
             <div className="space-y-4">

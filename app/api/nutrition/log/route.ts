@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       if (!foodItemId && item.saveToLibrary) {
         foodItemId = await createFoodItem({
           name: item.name,
-          category: body.mealType === "Whey" ? "Beverage" : body.mealType as any,
+          category: body.mealType as any,
           cuisine: "Other", servingSize: item.servingSize,
           customPortion: item.portionDescription, nutrients: item.nutrients,
           frequency: "Occasional", source: "Home-cooked",
