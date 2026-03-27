@@ -12,7 +12,16 @@ type Tab = "manual" | "voice" | "quick" | "photo" | "search";
 type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Supplement";
 
 export default function LogFoodPage() {
-  const [tab, setTab] = useState<Tab>("manual");
+  const [tab, setTab] = useState<Tab>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get("tab");
+      if (t && ["manual", "voice", "quick", "photo", "search"].includes(t)) {
+        return t as Tab;
+      }
+    }
+    return "manual";
+  });
   const [mealType, setMealType] = useState<MealType>("Lunch");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isLogging, setIsLogging] = useState(false);

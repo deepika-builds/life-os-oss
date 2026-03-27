@@ -9,6 +9,7 @@ import { StepsRing } from "@/components/steps-ring";
 import type { DailyTotals, DailyNutritionLog, NutrientValues } from "@/lib/types";
 import type { FitnessEntry } from "@/lib/fitness";
 import { NUTRIENT_KEYS } from "@/lib/constants";
+import { ActionFab } from "@/components/action-fab";
 
 interface FitnessData {
   today: FitnessEntry | null;
@@ -480,6 +481,8 @@ export default function Home() {
           })}
         </div>
       </div>
+
+      <ActionFab />
     </main>
   );
 }
