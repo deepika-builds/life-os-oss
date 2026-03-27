@@ -1,23 +1,27 @@
-import type { Metadata, Viewport } from "next";
+"use client";
+
 import "./globals.css";
+import { useState } from "react";
 import { NavBar } from "@/components/layout/nav-bar";
 import { PinLock } from "@/components/pin-lock";
 
-export const metadata: Metadata = {
-  title: "Life OS",
-  description: "Deepika's personal health & wellness dashboard",
-  manifest: "/manifest.json",
-};
-export const viewport: Viewport = {
-  width: "device-width", initialScale: 1, maximumScale: 1, themeColor: "#FFFFFF",
-};
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const [voiceOpen, setVoiceOpen] = useState(false);
+
   return (
     <html lang="en">
+      <head>
+        <link rel="manifest" href="/manifest.json" />
+        <meta name="theme-color" content="#FFFFFF" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <title>Life OS</title>
+        <meta name="description" content="Deepika's personal health & wellness dashboard" />
+      </head>
       <body className="min-h-screen pb-20">
         <PinLock>
           {children}
-          <NavBar />
+          <NavBar onMicTap={() => setVoiceOpen(true)} />
+          {/* VoiceSheet will be added in a later task */}
         </PinLock>
       </body>
     </html>
