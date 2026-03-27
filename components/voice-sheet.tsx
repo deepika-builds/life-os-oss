@@ -2,7 +2,6 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { GoogleGenAI, Modality, type LiveServerMessage } from "@google/genai";
 
 interface ParsedMeal {
   name: string;
@@ -14,12 +13,19 @@ interface ParsedMeal {
   saturatedFat: number;
 }
 
+interface GeminiResponse {
+  type: "log_meal" | "query_response" | "clarification";
+  message: string;
+  meals?: ParsedMeal[];
+  mealType?: string;
+}
+
 interface VoiceSheetProps {
   open: boolean;
   onClose: () => void;
 }
 
-type SheetState = "connecting" | "listening" | "thinking" | "speaking" | "confirm" | "error" | "success";
+type SheetState = "connecting" | "listening" | "processing" | "confirm" | "error" | "success";
 
 const LOG_MEAL_DECLARATION = {
   name: "log_meal",
@@ -28,14 +34,8 @@ const LOG_MEAL_DECLARATION = {
   parametersJsonSchema: {
     type: "object" as const,
     properties: {
-      message: {
-        type: "string",
-        description: "Brief conversational confirmation message",
-      },
-      mealType: {
-        type: "string",
-        enum: ["Breakfast", "Lunch", "Dinner", "Snack"],
-      },
+      message: { type: "string", description: "Brief conversational confirmation message" },
+      mealType: { type: "string", enum: ["Breakfast", "Lunch", "Dinner", "Snack"] },
       meals: {
         type: "array",
         items: {
@@ -68,7 +68,7 @@ When she describes food she ate:
 
 When she asks about her nutrition (how much protein, calories left, etc.), answer conversationally.
 
-Be warm, brief, and natural. No robotic responses. Think of yourself as a sharp assistant who knows her preferences.`;
+Be warm, brief, and natural. No robotic responses.`;
 
 export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const [state, setState] = useState<SheetState>("connecting");
@@ -79,8 +79,10 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const [pendingMessage, setPendingMessage] = useState("");
   const [error, setError] = useState("");
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
+  const [useLive, setUseLive] = useState(true);
 
   const sessionRef = useRef<any>(null);
+  const recognitionRef = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
@@ -89,8 +91,9 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const audioQueueRef = useRef<ArrayBuffer[]>([]);
   const isPlayingRef = useRef(false);
   const playbackCtxRef = useRef<AudioContext | null>(null);
+  const liveRespondedRef = useRef(false);
 
-  // Play audio response from Gemini
+  // Play audio response from Gemini Live
   const playAudioChunk = useCallback(async (audioData: ArrayBuffer) => {
     audioQueueRef.current.push(audioData);
     if (isPlayingRef.current) return;
@@ -103,7 +106,6 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
           playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
         }
         const ctx = playbackCtxRef.current;
-        // Gemini Live sends raw PCM16 at 24kHz
         const pcm16 = new Int16Array(chunk);
         const float32 = new Float32Array(pcm16.length);
         for (let i = 0; i < pcm16.length; i++) {
@@ -132,6 +134,10 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       workletNodeRef.current.disconnect();
       workletNodeRef.current = null;
     }
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch {}
+      recognitionRef.current = null;
+    }
     if (audioContextRef.current) {
       audioContextRef.current.close().catch(() => {});
       audioContextRef.current = null;
@@ -152,26 +158,85 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
     isPlayingRef.current = false;
   }, []);
 
+  // Start Web Speech API for live transcription (works as both primary and fallback)
+  const startSpeechRecognition = useCallback(() => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) return;
+
+    const recognition = new SR();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-IN";
+
+    let finalText = "";
+
+    recognition.onresult = (event: any) => {
+      let interim = "";
+      for (let i = 0; i < event.results.length; i++) {
+        if (event.results[i].isFinal) {
+          finalText += event.results[i][0].transcript + " ";
+        } else {
+          interim += event.results[i][0].transcript;
+        }
+      }
+      setTranscript((finalText + interim).trim());
+    };
+
+    recognition.onerror = () => {};
+    recognition.onend = () => {};
+
+    try {
+      recognition.start();
+      recognitionRef.current = recognition;
+    } catch {}
+
+    return () => finalText;
+  }, []);
+
+  // Fallback: send transcript text to POST endpoint
+  const processWithTextFallback = useCallback(async (text: string) => {
+    if (!text.trim()) return;
+    setState("processing");
+    try {
+      const res = await fetch("/api/voice/process", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) throw new Error("Processing failed");
+      const data: GeminiResponse = await res.json();
+
+      if (data.type === "log_meal" && data.meals && data.meals.length > 0) {
+        setPendingMessage(data.message);
+        setPendingMealType(data.mealType || "Lunch");
+        setPendingMeals(data.meals);
+        setState("confirm");
+      } else {
+        setGeminiText(data.message);
+        setState("listening");
+      }
+    } catch {
+      setError("Could not process your request. Try again?");
+      setState("error");
+    }
+  }, []);
+
   const startSession = useCallback(async () => {
     setState("connecting");
     setTranscript("");
     setGeminiText("");
     setPendingMeals([]);
     setError("");
+    liveRespondedRef.current = false;
 
     try {
-      // Fetch API key from server
-      const tokenRes = await fetch("/api/voice/token");
-      if (!tokenRes.ok) throw new Error("Could not get API key");
-      const { apiKey } = await tokenRes.json();
-
       // Get mic stream
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true },
       });
       streamRef.current = stream;
 
-      // Set up audio analysis for waveform visualization
+      // Set up audio analysis for waveform
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
 
@@ -196,167 +261,167 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       };
       updateBars();
 
-      // Set up AudioWorklet for PCM16 capture
-      await audioContext.audioWorklet.addModule(
-        URL.createObjectURL(
-          new Blob(
-            [
-              `class PCMProcessor extends AudioWorkletProcessor {
-                process(inputs) {
-                  const input = inputs[0];
-                  if (input.length > 0) {
-                    const float32 = input[0];
-                    const pcm16 = new Int16Array(float32.length);
-                    for (let i = 0; i < float32.length; i++) {
-                      const s = Math.max(-1, Math.min(1, float32[i]));
-                      pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      // Always start Web Speech API for live transcription
+      startSpeechRecognition();
+
+      // Try Gemini Live connection
+      if (useLive) {
+        try {
+          const tokenRes = await fetch("/api/voice/token");
+          if (!tokenRes.ok) throw new Error("No API key");
+          const { apiKey } = await tokenRes.json();
+
+          const { GoogleGenAI, Modality } = await import("@google/genai");
+
+          // Set up AudioWorklet for PCM16 capture
+          await audioContext.audioWorklet.addModule(
+            URL.createObjectURL(
+              new Blob(
+                [
+                  `class PCMProcessor extends AudioWorkletProcessor {
+                    process(inputs) {
+                      const input = inputs[0];
+                      if (input.length > 0) {
+                        const float32 = input[0];
+                        const pcm16 = new Int16Array(float32.length);
+                        for (let i = 0; i < float32.length; i++) {
+                          const s = Math.max(-1, Math.min(1, float32[i]));
+                          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                        }
+                        this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
+                      }
+                      return true;
                     }
-                    this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
                   }
-                  return true;
-                }
-              }
-              registerProcessor('pcm-processor', PCMProcessor);`,
-            ],
-            { type: "application/javascript" }
-          )
-        )
-      );
+                  registerProcessor('pcm-processor', PCMProcessor);`,
+                ],
+                { type: "application/javascript" }
+              )
+            )
+          );
 
-      const workletNode = new AudioWorkletNode(audioContext, "pcm-processor");
-      source.connect(workletNode);
-      workletNodeRef.current = workletNode;
+          const workletNode = new AudioWorkletNode(audioContext, "pcm-processor");
+          source.connect(workletNode);
+          workletNodeRef.current = workletNode;
 
-      // Connect to Gemini Live
-      const ai = new GoogleGenAI({ apiKey });
+          const hour = new Date().getHours();
+          const timeContext =
+            hour < 10 ? "It's morning." :
+            hour < 14 ? "It's around lunchtime." :
+            hour < 17 ? "It's afternoon." :
+            "It's evening.";
 
-      const hour = new Date().getHours();
-      const timeContext =
-        hour < 10 ? "It's morning." :
-        hour < 14 ? "It's around lunchtime." :
-        hour < 17 ? "It's afternoon." :
-        "It's evening.";
+          const ai = new GoogleGenAI({ apiKey });
 
-      const session = await ai.live.connect({
-        model: "gemini-3.1-flash-live-preview",
-        callbacks: {
-          onopen: () => {
-            setState("listening");
-          },
-          onmessage: (msg: LiveServerMessage) => {
-            // Handle input transcription
-            if (msg.serverContent?.inputTranscription?.text) {
-              setTranscript((prev) => prev + msg.serverContent!.inputTranscription!.text);
-            }
-
-            // Handle output transcription
-            if (msg.serverContent?.outputTranscription?.text) {
-              setGeminiText((prev) => prev + msg.serverContent!.outputTranscription!.text);
-            }
-
-            // Handle model audio output
-            if (msg.serverContent?.modelTurn?.parts) {
-              for (const part of msg.serverContent.modelTurn.parts) {
-                if (part.inlineData?.data) {
-                  setState("speaking");
-                  // Decode base64 audio and play it
-                  const binary = atob(part.inlineData.data);
-                  const bytes = new Uint8Array(binary.length);
-                  for (let i = 0; i < binary.length; i++) {
-                    bytes[i] = binary.charCodeAt(i);
-                  }
-                  playAudioChunk(bytes.buffer);
-                }
-                if (part.text) {
-                  setGeminiText((prev) => prev + part.text);
-                }
-              }
-            }
-
-            // Handle turn complete
-            if (msg.serverContent?.turnComplete) {
-              // If we had a tool call, state is already "confirm"
-              // Otherwise go back to listening
-              if (state !== "confirm") {
+          const session = await ai.live.connect({
+            model: "gemini-3.1-flash-live-preview",
+            callbacks: {
+              onopen: () => {
+                console.log("[Gemini Live] Connected");
                 setState("listening");
-                setTranscript("");
-              }
-            }
+              },
+              onmessage: (msg: any) => {
+                liveRespondedRef.current = true;
 
-            // Handle function calls (log_meal)
-            if (msg.toolCall) {
-              for (const fc of msg.toolCall.functionCalls || []) {
-                if (fc.name === "log_meal" && fc.args) {
-                  const args = fc.args as {
-                    message: string;
-                    mealType: string;
-                    meals: ParsedMeal[];
-                  };
-                  setPendingMessage(args.message);
-                  setPendingMealType(args.mealType);
-                  setPendingMeals(args.meals || []);
-                  setState("confirm");
-
-                  // Send tool response to acknowledge
-                  session.sendToolResponse({
-                    functionResponses: [
-                      {
-                        name: "log_meal",
-                        id: fc.id || "",
-                        response: { status: "awaiting_user_confirmation" },
-                      },
-                    ],
-                  });
+                // Input transcription
+                if (msg.serverContent?.inputTranscription?.text) {
+                  setTranscript((prev) => prev + msg.serverContent.inputTranscription.text);
                 }
-              }
+
+                // Output transcription
+                if (msg.serverContent?.outputTranscription?.text) {
+                  setGeminiText((prev) => prev + msg.serverContent.outputTranscription.text);
+                }
+
+                // Audio output
+                if (msg.serverContent?.modelTurn?.parts) {
+                  for (const part of msg.serverContent.modelTurn.parts) {
+                    if (part.inlineData?.data) {
+                      const binary = atob(part.inlineData.data);
+                      const bytes = new Uint8Array(binary.length);
+                      for (let i = 0; i < binary.length; i++) {
+                        bytes[i] = binary.charCodeAt(i);
+                      }
+                      playAudioChunk(bytes.buffer);
+                    }
+                    if (part.text) {
+                      setGeminiText((prev) => prev + part.text);
+                    }
+                  }
+                }
+
+                // Function calls (log_meal)
+                if (msg.toolCall) {
+                  for (const fc of msg.toolCall.functionCalls || []) {
+                    if (fc.name === "log_meal" && fc.args) {
+                      const args = fc.args as {
+                        message: string;
+                        mealType: string;
+                        meals: ParsedMeal[];
+                      };
+                      setPendingMessage(args.message);
+                      setPendingMealType(args.mealType);
+                      setPendingMeals(args.meals || []);
+                      setState("confirm");
+
+                      session.sendToolResponse({
+                        functionResponses: [{
+                          name: "log_meal",
+                          id: fc.id || "",
+                          response: { status: "awaiting_user_confirmation" },
+                        }],
+                      });
+                    }
+                  }
+                }
+              },
+              onerror: (e: any) => {
+                console.error("[Gemini Live] Error:", e);
+                // Don't show error — we have fallback
+              },
+              onclose: () => {
+                console.log("[Gemini Live] Closed");
+              },
+            },
+            config: {
+              responseModalities: [Modality.AUDIO],
+              systemInstruction: {
+                parts: [{ text: SYSTEM_INSTRUCTION }, { text: timeContext }],
+              },
+              tools: [{ functionDeclarations: [LOG_MEAL_DECLARATION] }],
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+            },
+          });
+
+          sessionRef.current = session;
+
+          // Stream mic audio to Gemini
+          workletNode.port.onmessage = (e: MessageEvent) => {
+            if (sessionRef.current) {
+              try {
+                sessionRef.current.sendRealtimeInput({
+                  audio: new Blob([e.data], { type: "audio/pcm;rate=16000" }),
+                });
+              } catch {}
             }
-          },
-          onerror: (e: ErrorEvent) => {
-            console.error("Gemini Live error:", e);
-            setError("Connection error. Try again?");
-            setState("error");
-          },
-          onclose: () => {
-            // Session closed
-          },
-        },
-        config: {
-          responseModalities: [Modality.AUDIO],
-          systemInstruction: {
-            parts: [
-              { text: SYSTEM_INSTRUCTION },
-              { text: timeContext },
-            ],
-          },
-          tools: [{ functionDeclarations: [LOG_MEAL_DECLARATION] }],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          speechConfig: {
-            languageCode: "en-US",
-          },
-        },
-      });
+          };
 
-      sessionRef.current = session;
-
-      // Stream mic audio to Gemini
-      workletNode.port.onmessage = (e: MessageEvent) => {
-        if (sessionRef.current) {
-          try {
-            sessionRef.current.sendRealtimeInput({
-              audio: new Blob([e.data], { type: "audio/pcm;rate=16000" }),
-            });
-          } catch {
-            // Session may have closed
-          }
+          setState("listening");
+        } catch (err) {
+          console.warn("[Gemini Live] Failed to connect, using text fallback:", err);
+          setUseLive(false);
+          setState("listening");
         }
-      };
+      } else {
+        setState("listening");
+      }
     } catch (err: any) {
       console.error("Failed to start voice session:", err);
-      setError(err.message || "Could not start voice session. Check your mic and API key.");
+      setError(err.message || "Could not access microphone.");
       setState("error");
     }
-  }, [playAudioChunk, stopAll]);
+  }, [playAudioChunk, startSpeechRecognition, useLive]);
 
   // Start/stop session when sheet opens/closes
   useEffect(() => {
@@ -368,9 +433,53 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
     };
   }, [open]);
 
+  // Stop recording and process
+  const handleStop = useCallback(() => {
+    // Stop speech recognition and get transcript
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch {}
+      recognitionRef.current = null;
+    }
+
+    // Stop audio monitoring
+    cancelAnimationFrame(animFrameRef.current);
+    setBars(new Array(16).fill(0));
+    if (workletNodeRef.current) {
+      workletNodeRef.current.disconnect();
+      workletNodeRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+
+    // If Gemini Live hasn't responded, use text fallback
+    if (!liveRespondedRef.current) {
+      // Close live session if any
+      if (sessionRef.current) {
+        try { sessionRef.current.close(); } catch {}
+        sessionRef.current = null;
+      }
+      // Use current transcript with text fallback
+      setTranscript((current) => {
+        if (current.trim()) {
+          processWithTextFallback(current.trim());
+        } else {
+          setError("Didn't catch anything. Try again?");
+          setState("error");
+        }
+        return current;
+      });
+    }
+  }, [processWithTextFallback]);
+
   const handleConfirm = async () => {
     if (pendingMeals.length === 0) return;
-    setState("thinking");
+    setState("processing");
 
     try {
       const res = await fetch("/api/nutrition/log", {
@@ -447,17 +556,17 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
               {state === "connecting" && (
                 <div className="flex flex-col items-center gap-4 py-4">
                   <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-                  <p className="text-sm text-text-subtle">Connecting to Gemini Live...</p>
+                  <p className="text-sm text-text-subtle">Starting...</p>
                 </div>
               )}
 
               {/* Listening */}
-              {(state === "listening" || state === "speaking") && (
+              {state === "listening" && (
                 <div className="flex flex-col items-center gap-4">
                   <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${state === "speaking" ? "bg-status-green animate-pulse" : "bg-status-red animate-pulse"}`} />
+                    <div className="w-2 h-2 rounded-full bg-status-red animate-pulse" />
                     <p className="text-xs text-text-subtle uppercase tracking-widest">
-                      {state === "speaking" ? "Gemini speaking..." : "Listening..."}
+                      Listening...
                     </p>
                   </div>
 
@@ -474,13 +583,16 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
 
                   {/* Live transcript */}
                   {transcript && (
-                    <div className="w-full">
+                    <div className="w-full bg-surface rounded-2xl p-3">
                       <p className="text-xs text-text-subtle mb-1">You</p>
-                      <p className="text-sm text-text-secondary">{transcript}</p>
+                      <p className="text-sm text-text-secondary">
+                        {transcript}
+                        <span className="animate-pulse text-text-subtle">|</span>
+                      </p>
                     </div>
                   )}
 
-                  {/* Gemini response text */}
+                  {/* Gemini response text (from Live) */}
                   {geminiText && (
                     <div className="w-full bg-surface rounded-2xl p-3">
                       <p className="text-xs text-text-subtle mb-1">Gemini</p>
@@ -489,18 +601,32 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                   )}
 
                   {!transcript && !geminiText && (
-                    <p className="text-sm text-text-subtle text-center mt-2">
+                    <p className="text-sm text-text-subtle text-center">
                       Say what you ate, e.g. &ldquo;I had two eggs and toast for breakfast&rdquo;
                     </p>
                   )}
+
+                  {/* Stop button */}
+                  <button
+                    onClick={handleStop}
+                    className="mt-2 w-full py-3 rounded-2xl bg-text-primary text-white text-sm font-medium active:scale-[0.98] transition-transform"
+                  >
+                    {transcript ? "Done — Process this" : "Stop"}
+                  </button>
                 </div>
               )}
 
-              {/* Thinking */}
-              {state === "thinking" && (
+              {/* Processing (text fallback) */}
+              {state === "processing" && (
                 <div className="flex flex-col items-center gap-4 py-4">
                   <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-                  <p className="text-sm text-text-subtle">Logging meal...</p>
+                  <p className="text-sm text-text-subtle">Processing with Gemini...</p>
+                  {transcript && (
+                    <div className="w-full bg-surface rounded-2xl p-3">
+                      <p className="text-xs text-text-subtle mb-1">You said</p>
+                      <p className="text-sm text-text-secondary">{transcript}</p>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -532,7 +658,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                           <span className="text-text-primary">Total ({pendingMealType})</span>
                           <span className="text-text-primary tabular-nums">
                             {pendingMeals.reduce((s, m) => s + m.calories, 0)} cal ·{" "}
-                            {pendingMeals.reduce((s, m) => s + m.protein, 0)}g P
+                            {Math.round(pendingMeals.reduce((s, m) => s + m.protein, 0))}g P
                           </span>
                         </div>
                       </div>
