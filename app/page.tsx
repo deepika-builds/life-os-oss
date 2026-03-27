@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { motion } from "framer-motion";
 import { CalendarStrip } from "@/components/calendar-strip";
 import { CalorieRing } from "@/components/calorie-ring";
 import { MacroBars } from "@/components/macro-bars";
@@ -10,6 +11,18 @@ import type { DailyTotals, DailyNutritionLog, NutrientValues } from "@/lib/types
 import type { FitnessEntry } from "@/lib/fitness";
 import { NUTRIENT_KEYS } from "@/lib/constants";
 import { ActionFab } from "@/components/action-fab";
+
+const fadeInUp = {
+  hidden: { opacity: 0, y: 16 },
+  visible: { opacity: 1, y: 0 },
+};
+
+const staggerContainer = {
+  hidden: {},
+  visible: {
+    transition: { staggerChildren: 0.06 },
+  },
+};
 
 interface FitnessData {
   today: FitnessEntry | null;
@@ -159,12 +172,22 @@ export default function Home() {
     <main className="px-5 pb-28">
       <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
 
+      <motion.div
+        variants={staggerContainer}
+        initial="hidden"
+        animate="visible"
+        key={selectedDate}
+      >
+
       {/* Calorie Ring */}
+      <motion.div variants={fadeInUp}>
       <div className="flex justify-center mt-6">
         <CalorieRing consumed={nutrients.calories} target={targets.calories} />
       </div>
+      </motion.div>
 
       {/* Macro Cards */}
+      <motion.div variants={fadeInUp}>
       <div className="mt-8">
         <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Macros
@@ -178,8 +201,10 @@ export default function Home() {
           meals={meals}
         />
       </div>
+      </motion.div>
 
       {/* Fitness Summary */}
+      <motion.div variants={fadeInUp}>
       <Link href="/fitness" className="block mt-8">
         <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Fitness
@@ -208,8 +233,10 @@ export default function Home() {
           </div>
         </div>
       </Link>
+      </motion.div>
 
       {/* Meals logged today */}
+      <motion.div variants={fadeInUp}>
       <div className="mt-8">
         <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Meals
@@ -446,8 +473,10 @@ export default function Home() {
           </div>
         )}
       </div>
+      </motion.div>
 
       {/* Key Nutrients */}
+      <motion.div variants={fadeInUp}>
       <div className="mt-8">
         <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
           Nutrients
@@ -481,6 +510,9 @@ export default function Home() {
           })}
         </div>
       </div>
+      </motion.div>
+
+      </motion.div>
 
       <ActionFab />
     </main>
