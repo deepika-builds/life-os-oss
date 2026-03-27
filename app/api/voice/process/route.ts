@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       "evening (likely dinner)";
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model: "gemini-3.0-flash",
       contents: `Current time context: ${timeContext}\n\nUser said: "${text}"`,
       config: {
         systemInstruction: SYSTEM_PROMPT,
