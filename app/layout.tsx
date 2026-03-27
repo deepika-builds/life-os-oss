@@ -4,6 +4,7 @@ import "./globals.css";
 import { useState } from "react";
 import { NavBar } from "@/components/layout/nav-bar";
 import { PinLock } from "@/components/pin-lock";
+import { VoiceSheet } from "@/components/voice-sheet";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -21,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <PinLock>
           {children}
           <NavBar onMicTap={() => setVoiceOpen(true)} />
-          {/* VoiceSheet will be added in a later task */}
+          <VoiceSheet open={voiceOpen} onClose={() => setVoiceOpen(false)} />
         </PinLock>
       </body>
     </html>
