@@ -71,6 +71,12 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const [pendingMessage, setPendingMessage] = useState("");
   const [error, setError] = useState("");
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
+  const [debugLog, setDebugLog] = useState<string[]>([]);
+
+  const log = (msg: string) => {
+    console.log(`[Voice] ${msg}`);
+    setDebugLog((prev) => [...prev.slice(-5), msg]);
+  };
 
   const sessionRef = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -168,11 +174,14 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
 
     try {
       // 1. Get API key
+      log("Fetching API key...");
       const tokenRes = await fetch("/api/voice/token");
       if (!tokenRes.ok) throw new Error("GEMINI_API_KEY not configured");
       const { apiKey } = await tokenRes.json();
+      log("Got API key");
 
       // 2. Get mic
+      log("Requesting mic...");
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
@@ -227,6 +236,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       workletNodeRef.current = worklet;
 
       // 5. Connect to Gemini Live
+      log("Connecting to Gemini Live...");
       const { GoogleGenAI, Modality } = await import("@google/genai");
       const ai = new GoogleGenAI({ apiKey });
 
@@ -237,10 +247,16 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
         model: "gemini-3.1-flash-live-preview",
         callbacks: {
           onopen: () => {
-            console.log("[Live] Connected");
+            log("Connected! Speak now.");
             setState("listening");
           },
           onmessage: (msg: any) => {
+            // Log what we receive
+            if (msg.setupComplete) log("Setup complete");
+            if (msg.serverContent?.inputTranscription) log("Got input transcription");
+            if (msg.serverContent?.modelTurn) log("Model responding...");
+            if (msg.serverContent?.turnComplete) log("Turn complete");
+            if (msg.toolCall) log("Function call received!");
             // Input transcription (what user said)
             const inTx = msg.serverContent?.inputTranscription?.text;
             if (inTx) setUserText((p) => p + inTx);
@@ -302,12 +318,12 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
             }
           },
           onerror: (e: any) => {
-            console.error("[Live] Error:", e);
+            log(`Error: ${e?.message || e?.type || "unknown"}`);
             setError("Voice connection error. Try again?");
             setState("error");
           },
           onclose: (e: any) => {
-            console.log("[Live] Closed:", e?.code, e?.reason);
+            log(`Closed: ${e?.code || "?"} ${e?.reason || ""}`);
           },
         },
         config: {
@@ -330,6 +346,10 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       });
 
       sessionRef.current = session;
+
+      // Pre-create playback context (needs user gesture — we're inside one from mic tap)
+      playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+      log("Audio playback ready");
 
       // 6. Stream mic audio to Gemini
       worklet.port.onmessage = (e: MessageEvent) => {
@@ -536,6 +556,15 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                     </svg>
                   </div>
                   <p className="text-sm font-medium">Meal logged!</p>
+                </div>
+              )}
+
+              {/* Debug log */}
+              {debugLog.length > 0 && (
+                <div className="mb-4 p-2 bg-surface rounded-xl">
+                  {debugLog.map((msg, i) => (
+                    <p key={i} className="text-[10px] text-text-subtle font-mono">{msg}</p>
+                  ))}
                 </div>
               )}
 
