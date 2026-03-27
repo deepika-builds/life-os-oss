@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { Header } from "@/components/layout/header";
+import { CalendarStrip } from "@/components/calendar-strip";
 import { CalorieRing } from "@/components/calorie-ring";
 import { MacroBars } from "@/components/macro-bars";
 import { StepsRing } from "@/components/steps-ring";
@@ -129,7 +129,7 @@ export default function Home() {
   if (loading) {
     return (
       <main className="px-6">
-        <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
+        <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
         <div className="flex items-center justify-center h-64">
           <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
         </div>
@@ -140,7 +140,7 @@ export default function Home() {
   if (error || !data) {
     return (
       <main className="px-6">
-        <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
+        <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
         <div className="flex flex-col items-center justify-center h-64 gap-3">
           <p className="text-text-subtle text-sm text-center max-w-xs">
             {error === "Failed to load"
@@ -156,7 +156,7 @@ export default function Home() {
 
   return (
     <main className="px-5 pb-28">
-      <Header selectedDate={selectedDate} onDateChange={handleDateChange} />
+      <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
 
       {/* Calorie Ring */}
       <div className="flex justify-center mt-6">
