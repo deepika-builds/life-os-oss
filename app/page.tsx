@@ -60,12 +60,17 @@ export default function Home() {
     setExpandedMealId(null);
     setDeleteConfirmId(null);
 
+    const timeout = (ms: number) => new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), ms));
+
     Promise.all([
-      fetch(`/api/nutrition/today?date=${date}`)
-        .then((r) => {
-          if (!r.ok) throw new Error("Failed to load");
-          return r.json();
-        }),
+      Promise.race([
+        fetch(`/api/nutrition/today?date=${date}`)
+          .then((r) => {
+            if (!r.ok) throw new Error("Failed to load");
+            return r.json();
+          }),
+        timeout(10000),
+      ]),
       fetch(`/api/fitness?date=${date}`)
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
