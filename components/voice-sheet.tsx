@@ -13,74 +13,138 @@ interface ParsedMeal {
   saturatedFat: number;
 }
 
-interface GeminiResponse {
-  type: "log_meal" | "query_response" | "clarification";
-  message: string;
-  meals?: ParsedMeal[];
-  mealType?: string;
-}
-
 interface VoiceSheetProps {
   open: boolean;
   onClose: () => void;
 }
 
-type SheetState = "listening" | "processing" | "confirm" | "error" | "success";
+type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "processing" | "error" | "success";
+
+const SYSTEM_INSTRUCTION = `You are Deepika's nutrition assistant. Help her log meals by voice.
+
+When she describes food:
+1. Estimate accurate nutrition (calories, protein, carbs, fat, fiber, saturated fat)
+2. Indian food estimates: dal ~150cal, roti ~120cal, rice ~200cal/cup, idli ~60cal, dosa ~150cal, paratha ~250cal
+3. Auto-detect meal type from time of day
+4. Call log_meal function with the data
+5. Confirm briefly
+
+For nutrition questions, answer conversationally and briefly. Be warm and natural.`;
+
+const LOG_MEAL_TOOL = {
+  name: "log_meal",
+  description: "Log a meal with nutritional breakdown when the user describes food they ate.",
+  parameters: {
+    type: "OBJECT",
+    properties: {
+      message: { type: "STRING", description: "Brief confirmation message" },
+      mealType: { type: "STRING", enum: ["Breakfast", "Lunch", "Dinner", "Snack"] },
+      meals: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            name: { type: "STRING" },
+            calories: { type: "NUMBER" },
+            protein: { type: "NUMBER" },
+            carbs: { type: "NUMBER" },
+            fat: { type: "NUMBER" },
+            fiber: { type: "NUMBER" },
+            saturatedFat: { type: "NUMBER" },
+          },
+          required: ["name", "calories", "protein", "carbs", "fat", "fiber", "saturatedFat"],
+        },
+      },
+    },
+    required: ["message", "mealType", "meals"],
+  },
+};
 
 export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
-  const [state, setState] = useState<SheetState>("listening");
-  const [transcript, setTranscript] = useState("");
+  const [state, setState] = useState<SheetState>("connecting");
+  const [userText, setUserText] = useState("");
+  const [geminiText, setGeminiText] = useState("");
   const [pendingMeals, setPendingMeals] = useState<ParsedMeal[]>([]);
   const [pendingMealType, setPendingMealType] = useState("Lunch");
   const [pendingMessage, setPendingMessage] = useState("");
   const [error, setError] = useState("");
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
 
-  const transcriptRef = useRef("");
-  const recognitionRef = useRef<any>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number>(0);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
 
-  const updateTranscript = (text: string) => {
-    transcriptRef.current = text;
-    setTranscript(text);
-  };
+  // Play PCM16 base64 audio from Gemini
+  const playAudio = useCallback(async (base64: string) => {
+    try {
+      if (!playbackCtxRef.current || playbackCtxRef.current.state === "closed") {
+        playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+      }
+      const ctx = playbackCtxRef.current;
+      if (ctx.state === "suspended") await ctx.resume();
 
-  const stopMic = useCallback(() => {
+      const binary = atob(base64);
+      const pcm16 = new Int16Array(binary.length / 2);
+      for (let i = 0; i < pcm16.length; i++) {
+        pcm16[i] = binary.charCodeAt(i * 2) | (binary.charCodeAt(i * 2 + 1) << 8);
+      }
+      const float32 = new Float32Array(pcm16.length);
+      for (let i = 0; i < pcm16.length; i++) {
+        float32[i] = pcm16[i] / 32768;
+      }
+      const buffer = ctx.createBuffer(1, float32.length, 24000);
+      buffer.copyToChannel(float32, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start();
+    } catch {}
+  }, []);
+
+  const stopAll = useCallback(() => {
     cancelAnimationFrame(animFrameRef.current);
     setBars(new Array(16).fill(0));
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-      recognitionRef.current = null;
+    if (workletNodeRef.current) { workletNodeRef.current.disconnect(); workletNodeRef.current = null; }
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+      audioContextRef.current.close().catch(() => {}); audioContextRef.current = null;
     }
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(() => {});
-      audioContextRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+    if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    if (wsRef.current) { try { wsRef.current.close(); } catch {} wsRef.current = null; }
+    if (playbackCtxRef.current && playbackCtxRef.current.state !== "closed") {
+      playbackCtxRef.current.close().catch(() => {}); playbackCtxRef.current = null;
     }
   }, []);
 
-  const startListening = useCallback(async () => {
-    setState("listening");
-    updateTranscript("");
+  const startSession = useCallback(async () => {
+    setState("connecting");
+    setUserText("");
+    setGeminiText("");
     setPendingMeals([]);
     setPendingMessage("");
     setError("");
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+      // 1. API key
+      const tokenRes = await fetch("/api/voice/token");
+      if (!tokenRes.ok) throw new Error("GEMINI_API_KEY not configured");
+      const { apiKey } = await tokenRes.json();
+
+      // 2. Mic
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      });
       streamRef.current = stream;
 
-      const audioContext = new AudioContext();
+      // 3. Audio context + waveform
+      const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
+      const source = audioContext.createMediaStreamSource(stream);
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = 64;
       analyser.smoothingTimeConstant = 0.75;
-      const source = audioContext.createMediaStreamSource(stream);
       source.connect(analyser);
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
@@ -95,75 +159,171 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       };
       updateBars();
 
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (!SR) { setError("Speech recognition not supported. Try Chrome."); setState("error"); return; }
-
-      const recognition = new SR();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = "en-IN";
-      let finalText = "";
-
-      recognition.onresult = (event: any) => {
-        let interim = "";
-        for (let i = 0; i < event.results.length; i++) {
-          if (event.results[i].isFinal) finalText += event.results[i][0].transcript + " ";
-          else interim += event.results[i][0].transcript;
+      // 4. PCM16 capture via AudioWorklet
+      const workletBlob = new Blob([`
+        class PCMProcessor extends AudioWorkletProcessor {
+          process(inputs) {
+            const ch = inputs[0]?.[0];
+            if (ch) {
+              const pcm = new Int16Array(ch.length);
+              for (let i = 0; i < ch.length; i++) {
+                const s = Math.max(-1, Math.min(1, ch[i]));
+                pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+              }
+              this.port.postMessage(pcm.buffer, [pcm.buffer]);
+            }
+            return true;
+          }
         }
-        updateTranscript((finalText + interim).trim());
+        registerProcessor("pcm16", PCMProcessor);
+      `], { type: "application/javascript" });
+      await audioContext.audioWorklet.addModule(URL.createObjectURL(workletBlob));
+      const worklet = new AudioWorkletNode(audioContext, "pcm16");
+      source.connect(worklet);
+      workletNodeRef.current = worklet;
+
+      // Pre-create playback context (user gesture context)
+      playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+
+      // 5. Connect WebSocket — v1alpha endpoint!
+      const hour = new Date().getHours();
+      const timeCtx = hour < 10 ? "morning" : hour < 14 ? "lunchtime" : hour < 17 ? "afternoon" : "evening";
+
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${apiKey}`;
+      const ws = new WebSocket(wsUrl);
+
+      const setupTimeout = setTimeout(() => {
+        if (ws.readyState !== WebSocket.CLOSED) {
+          ws.close();
+          setError("Connection timeout. Try again?");
+          setState("error");
+        }
+      }, 10000);
+
+      ws.onopen = () => {
+        // Send setup message — v1alpha uses "setup" field
+        ws.send(JSON.stringify({
+          setup: {
+            model: "models/gemini-3.1-flash-live-preview",
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+            },
+            systemInstruction: {
+              parts: [
+                { text: SYSTEM_INSTRUCTION },
+                { text: `It's currently ${timeCtx}.` },
+              ],
+            },
+            tools: [{ functionDeclarations: [LOG_MEAL_TOOL] }],
+          },
+        }));
       };
-      recognition.onerror = (event: any) => {
-        if (event.error === "not-allowed") { setError("Microphone access denied."); setState("error"); }
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+
+          // Setup complete
+          if (data.setupComplete) {
+            clearTimeout(setupTimeout);
+            setState("listening");
+            return;
+          }
+
+          // Input transcription
+          if (data.serverContent?.inputTranscription?.text) {
+            setUserText((p) => p + data.serverContent.inputTranscription.text);
+          }
+
+          // Output transcription
+          if (data.serverContent?.outputTranscription?.text) {
+            setGeminiText((p) => p + data.serverContent.outputTranscription.text);
+          }
+
+          // Model audio response
+          if (data.serverContent?.modelTurn?.parts) {
+            setState("speaking");
+            for (const part of data.serverContent.modelTurn.parts) {
+              if (part.inlineData?.data) {
+                playAudio(part.inlineData.data);
+              }
+              if (part.text) {
+                setGeminiText((p) => p + part.text);
+              }
+            }
+          }
+
+          // Turn complete
+          if (data.serverContent?.turnComplete) {
+            setState((s) => s === "confirm" ? s : "listening");
+            setTimeout(() => { setUserText(""); setGeminiText(""); }, 2000);
+          }
+
+          // Function call: log_meal
+          if (data.toolCall?.functionCalls) {
+            for (const fc of data.toolCall.functionCalls) {
+              if (fc.name === "log_meal" && fc.args) {
+                setPendingMessage(fc.args.message || "");
+                setPendingMealType(fc.args.mealType || "Lunch");
+                setPendingMeals(fc.args.meals || []);
+                setState("confirm");
+
+                ws.send(JSON.stringify({
+                  toolResponse: {
+                    functionResponses: [{
+                      name: "log_meal",
+                      id: fc.id || "",
+                      response: { status: "shown_to_user" },
+                    }],
+                  },
+                }));
+              }
+            }
+          }
+        } catch {}
       };
 
-      recognition.start();
-      recognitionRef.current = recognition;
-    } catch {
-      setError("Could not access microphone.");
-      setState("error");
-    }
-  }, []);
-
-  const processTranscript = useCallback(async (text: string) => {
-    if (!text.trim()) { setError("Didn't catch anything. Try again?"); setState("error"); return; }
-    setState("processing");
-    try {
-      const res = await fetch("/api/voice/process", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text.trim() }),
-      });
-      if (!res.ok) throw new Error("Processing failed");
-      const data: GeminiResponse = await res.json();
-
-      if (data.type === "log_meal" && data.meals && data.meals.length > 0) {
-        setPendingMessage(data.message);
-        setPendingMealType(data.mealType || "Lunch");
-        setPendingMeals(data.meals);
-        setState("confirm");
-      } else if (data.type === "query_response") {
-        setPendingMessage(data.message);
-        setPendingMeals([]);
-        setState("confirm");
-      } else {
-        setError(data.message || "Could you try describing that differently?");
+      ws.onerror = () => {
+        clearTimeout(setupTimeout);
+        setError("Connection error. Try again?");
         setState("error");
-      }
-    } catch {
-      setError("Could not process your request. Try again?");
+      };
+
+      ws.onclose = () => {
+        clearTimeout(setupTimeout);
+      };
+
+      wsRef.current = ws;
+
+      // 6. Stream audio to Gemini
+      worklet.port.onmessage = (e: MessageEvent) => {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          const pcm = new Uint8Array(e.data);
+          let binary = "";
+          for (let i = 0; i < pcm.length; i++) {
+            binary += String.fromCharCode(pcm[i]);
+          }
+          const base64 = btoa(binary);
+          wsRef.current.send(JSON.stringify({
+            realtimeInput: {
+              audio: {
+                data: base64,
+                mimeType: "audio/pcm;rate=16000",
+              },
+            },
+          }));
+        }
+      };
+    } catch (err: any) {
+      console.error("[Voice] Setup failed:", err);
+      setError(err.message || "Could not start voice session.");
       setState("error");
     }
-  }, []);
-
-  const handleDone = useCallback(() => {
-    const text = transcriptRef.current;
-    stopMic();
-    processTranscript(text);
-  }, [stopMic, processTranscript]);
+  }, [playAudio]);
 
   useEffect(() => {
-    if (open) startListening();
-    return () => { stopMic(); };
+    if (open) startSession();
+    return () => { stopAll(); };
   }, [open]);
 
   const handleConfirm = async () => {
@@ -189,15 +349,15 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       });
       if (!res.ok) throw new Error("Log failed");
       setState("success");
-      setTimeout(() => { stopMic(); onClose(); setState("listening"); }, 1200);
+      setTimeout(() => { stopAll(); onClose(); setState("connecting"); }, 1200);
     } catch {
       setError("Failed to log meal. Try again?");
       setState("error");
     }
   };
 
-  const handleCancel = () => { stopMic(); onClose(); setState("listening"); };
-  const handleRetry = () => { stopMic(); startListening(); };
+  const handleCancel = () => { stopAll(); onClose(); setState("connecting"); };
+  const handleRetry = () => { stopAll(); startSession(); };
 
   return (
     <AnimatePresence>
@@ -214,11 +374,20 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
               <div className="w-8 h-1 rounded-full bg-border" />
             </div>
             <div className="px-6 pb-8">
-              {state === "listening" && (
+              {state === "connecting" && (
+                <div className="flex flex-col items-center gap-4 py-6">
+                  <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
+                  <p className="text-sm text-text-subtle">Connecting to Gemini Live...</p>
+                </div>
+              )}
+
+              {(state === "listening" || state === "speaking") && (
                 <div className="flex flex-col items-center gap-4">
                   <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-status-red animate-pulse" />
-                    <p className="text-xs text-text-subtle uppercase tracking-widest">Listening...</p>
+                    <div className={`w-2 h-2 rounded-full animate-pulse ${state === "speaking" ? "bg-status-green" : "bg-status-red"}`} />
+                    <p className="text-xs text-text-subtle uppercase tracking-widest">
+                      {state === "speaking" ? "Gemini speaking..." : "Listening..."}
+                    </p>
                   </div>
                   <div className="flex items-center justify-center gap-[3px] h-12">
                     {bars.map((v, i) => (
@@ -226,43 +395,39 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                         style={{ height: `${Math.max(4, v * 48)}px` }} />
                     ))}
                   </div>
-                  {transcript ? (
+                  {userText && (
                     <div className="w-full bg-surface rounded-2xl p-3">
                       <p className="text-xs text-text-subtle mb-1">You</p>
-                      <p className="text-sm text-text-secondary">{transcript}<span className="animate-pulse text-text-subtle">|</span></p>
+                      <p className="text-sm text-text-secondary">{userText}</p>
                     </div>
-                  ) : (
+                  )}
+                  {geminiText && (
+                    <div className="w-full bg-surface rounded-2xl p-3">
+                      <p className="text-xs text-text-subtle mb-1">Gemini</p>
+                      <p className="text-sm text-text-primary">{geminiText}</p>
+                    </div>
+                  )}
+                  {!userText && !geminiText && (
                     <p className="text-sm text-text-subtle text-center">
-                      Say what you ate, e.g. &ldquo;I had two eggs and toast for breakfast&rdquo;
+                      Just speak naturally — &ldquo;I had dal and rice for lunch&rdquo;
                     </p>
                   )}
-                  <button onClick={handleDone} disabled={!transcript}
-                    className="mt-2 w-full py-3 rounded-2xl bg-text-primary text-white text-sm font-medium active:scale-[0.98] transition-transform disabled:opacity-40">
-                    Done — Send to Gemini
-                  </button>
+                  <button onClick={handleCancel} className="mt-2 text-xs text-text-subtle underline">Close</button>
                 </div>
               )}
 
               {state === "processing" && (
                 <div className="flex flex-col items-center gap-4 py-6">
                   <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-                  <p className="text-sm text-text-subtle">Analyzing with Gemini...</p>
-                  {transcript && (
-                    <div className="w-full bg-surface rounded-2xl p-3">
-                      <p className="text-xs text-text-subtle mb-1">You said</p>
-                      <p className="text-sm text-text-secondary">{transcript}</p>
-                    </div>
-                  )}
+                  <p className="text-sm text-text-subtle">Logging meal...</p>
                 </div>
               )}
 
               {state === "confirm" && (
                 <div className="flex flex-col gap-4">
-                  {transcript && (
-                    <div>
-                      <p className="text-xs text-text-subtle mb-1">You said</p>
-                      <p className="text-sm text-text-secondary">{transcript}</p>
-                    </div>
+                  {userText && (
+                    <div><p className="text-xs text-text-subtle mb-1">You said</p>
+                    <p className="text-sm text-text-secondary">{userText}</p></div>
                   )}
                   <div className="bg-surface rounded-2xl p-4">
                     <p className="text-xs text-text-subtle mb-1">Gemini</p>
@@ -286,9 +451,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                   </div>
                   <div className="flex gap-3">
                     <button onClick={handleCancel} className="flex-1 py-3 rounded-2xl border border-border text-sm font-medium text-text-secondary">Cancel</button>
-                    <button onClick={handleConfirm} className="flex-1 py-3 rounded-2xl bg-text-primary text-white text-sm font-medium active:scale-[0.98] transition-transform">
-                      {pendingMeals.length > 0 ? "Log Meal" : "Done"}
-                    </button>
+                    <button onClick={handleConfirm} className="flex-1 py-3 rounded-2xl bg-text-primary text-white text-sm font-medium active:scale-[0.98] transition-transform">Log Meal</button>
                   </div>
                 </div>
               )}
