@@ -218,7 +218,8 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       const hour = new Date().getHours();
       const timeCtx = hour < 10 ? "morning" : hour < 14 ? "lunchtime" : hour < 17 ? "afternoon" : "evening";
 
-      const ws = new WebSocket("ws://localhost:3001");
+      const proxyUrl = process.env.NEXT_PUBLIC_GEMINI_PROXY_URL || "ws://localhost:3001";
+      const ws = new WebSocket(proxyUrl);
 
       const setupTimeout = setTimeout(() => {
         if (activeRef.current && ws.readyState !== WebSocket.CLOSED) {
