@@ -16,6 +16,7 @@ interface ParsedMeal {
 interface VoiceSheetProps {
   open: boolean;
   onClose: () => void;
+  onMealLogged?: () => void;
 }
 
 type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "processing" | "error" | "success";
@@ -69,7 +70,7 @@ const LOG_MEAL_TOOL = {
   },
 };
 
-export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
+export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
   const [state, setState] = useState<SheetState>("connecting");
   const [userText, setUserText] = useState("");
   const [geminiText, setGeminiText] = useState("");
@@ -384,7 +385,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       });
       if (!res.ok) throw new Error("Log failed");
       setState("success");
-      setTimeout(() => { stopAll(); onClose(); setState("connecting"); }, 1200);
+      setTimeout(() => { stopAll(); onClose(); onMealLogged?.(); setState("connecting"); }, 1200);
     } catch {
       setError("Failed to log meal. Try again?");
       setState("error");

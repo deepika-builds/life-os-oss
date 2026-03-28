@@ -87,6 +87,13 @@ export default function Home() {
     loadData(selectedDate);
   }, [selectedDate, loadData]);
 
+  // Refetch when a meal is logged via voice
+  useEffect(() => {
+    const handler = () => loadData(selectedDate);
+    window.addEventListener("meal-logged", handler);
+    return () => window.removeEventListener("meal-logged", handler);
+  }, [selectedDate, loadData]);
+
   const handleDateChange = (date: string) => {
     setSelectedDate(date);
   };
