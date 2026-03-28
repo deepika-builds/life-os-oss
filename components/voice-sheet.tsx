@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { GoogleGenAI, Modality } from "@google/genai";
 
 interface ParsedMeal {
   name: string;
@@ -237,7 +238,6 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
 
       // 5. Connect to Gemini Live
       log("Connecting to Gemini Live...");
-      const { GoogleGenAI, Modality } = await import("@google/genai");
       const ai = new GoogleGenAI({ apiKey });
 
       const hour = new Date().getHours();

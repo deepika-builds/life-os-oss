@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, lazy, Suspense } from "react";
 import { NavBar } from "@/components/layout/nav-bar";
 import { PinLock } from "@/components/pin-lock";
-import { VoiceSheet } from "@/components/voice-sheet";
+
+const VoiceSheet = lazy(() =>
+  import("@/components/voice-sheet").then((m) => ({ default: m.VoiceSheet }))
+);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -12,7 +15,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <PinLock>
       {children}
       <NavBar onMicTap={() => setVoiceOpen(true)} />
-      <VoiceSheet open={voiceOpen} onClose={() => setVoiceOpen(false)} />
+      {voiceOpen && (
+        <Suspense fallback={null}>
+          <VoiceSheet open={voiceOpen} onClose={() => setVoiceOpen(false)} />
+        </Suspense>
+      )}
     </PinLock>
   );
 }
