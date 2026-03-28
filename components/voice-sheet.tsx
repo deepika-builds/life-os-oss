@@ -70,6 +70,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const [error, setError] = useState("");
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
 
+  const startingRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
@@ -119,6 +120,9 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   }, []);
 
   const startSession = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    stopAll();
     setState("connecting");
     setUserText("");
     setGeminiText("");
@@ -315,11 +319,11 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       setError(err.message || "Could not start voice session.");
       setState("error");
     }
-  }, [playAudio]);
+  }, [playAudio, stopAll]);
 
   useEffect(() => {
     if (open) startSession();
-    return () => { stopAll(); };
+    return () => { startingRef.current = false; stopAll(); };
   }, [open]);
 
   const handleConfirm = async () => {
