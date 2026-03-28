@@ -89,6 +89,7 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
   const playbackCtxRef = useRef<AudioContext | null>(null);
   const audioQueueRef = useRef<{ data: string; }[]>([]);
   const isPlayingRef = useRef(false);
+  const isSpeakingRef = useRef(false);
 
   // Queued audio playback — one chunk at a time, no overlap
   const processAudioQueue = useCallback(async () => {
@@ -235,7 +236,15 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
         ws.send(JSON.stringify({
           setup: {
             model: "models/gemini-3.1-flash-live-preview",
-            generationConfig: { responseModalities: ["AUDIO"] },
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              temperature: 0.3,
+            },
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: "Aoede" },
+              },
+            },
             systemInstruction: {
               parts: [
                 { text: SYSTEM_INSTRUCTION },
@@ -268,9 +277,10 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
             setGeminiText((p) => p + data.serverContent.outputTranscription.text);
           }
 
-          // Model audio
+          // Model audio — mute mic while speaking
           if (data.serverContent?.modelTurn?.parts) {
             setState("speaking");
+            isSpeakingRef.current = true;
             for (const part of data.serverContent.modelTurn.parts) {
               if (part.inlineData?.data) {
                 audioQueueRef.current.push({ data: part.inlineData.data });
@@ -282,10 +292,10 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
             }
           }
 
-          // Turn complete — clear transcripts for next turn
+          // Turn complete — unmute mic, clear transcripts
           if (data.serverContent?.turnComplete) {
+            isSpeakingRef.current = false;
             setState((s) => s === "confirm" ? s : "listening");
-            // Clear after a short delay so user can read
             setTimeout(() => {
               setUserText("");
               setGeminiText("");
@@ -333,7 +343,8 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
 
       // Stream audio
       worklet.port.onmessage = (e: MessageEvent) => {
-        if (wsRef.current?.readyState === WebSocket.OPEN && activeRef.current) {
+        // Don't send audio while Gemini is speaking — prevents feedback loop
+        if (wsRef.current?.readyState === WebSocket.OPEN && activeRef.current && !isSpeakingRef.current) {
           const pcm = new Uint8Array(e.data);
           let binary = "";
           for (let i = 0; i < pcm.length; i++) {
