@@ -366,10 +366,12 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           date: new Date().toISOString().split("T")[0],
-          name: pendingMeals.map((m) => m.name).join(" + "),
           mealType: pendingMealType,
+          inputMethod: "Voice",
           items: pendingMeals.map((m) => ({
             name: m.name, quantity: 1,
+            portionDescription: "1 serving",
+            servingSize: 1,
             nutrients: {
               calories: m.calories, protein: m.protein, carbs: m.carbs,
               fat: m.fat, fiber: m.fiber, saturatedFat: m.saturatedFat,
