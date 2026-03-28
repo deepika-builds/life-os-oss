@@ -120,9 +120,8 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   }, []);
 
   const startSession = useCallback(async () => {
-    if (startingRef.current) return;
+    if (startingRef.current || wsRef.current) return;
     startingRef.current = true;
-    stopAll();
     setState("connecting");
     setUserText("");
     setGeminiText("");
@@ -323,8 +322,14 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   }, [playAudio, stopAll]);
 
   useEffect(() => {
-    if (open) startSession();
-    return () => { startingRef.current = false; stopAll(); };
+    if (open) {
+      startingRef.current = false;
+      startSession();
+    }
+    return () => {
+      startingRef.current = false;
+      stopAll();
+    };
   }, [open]);
 
   const handleConfirm = async () => {
@@ -335,6 +340,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          date: new Date().toISOString().split("T")[0],
           name: pendingMeals.map((m) => m.name).join(" + "),
           mealType: pendingMealType,
           items: pendingMeals.map((m) => ({
