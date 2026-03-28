@@ -259,7 +259,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
             setTimeout(() => { setUserText(""); setGeminiText(""); }, 2000);
           }
 
-          // Function call: log_meal
+          // Function call: log_meal — stop everything and show confirm
           if (data.toolCall?.functionCalls) {
             for (const fc of data.toolCall.functionCalls) {
               if (fc.name === "log_meal" && fc.args) {
@@ -268,15 +268,16 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                 setPendingMeals(fc.args.meals || []);
                 setState("confirm");
 
-                ws.send(JSON.stringify({
-                  toolResponse: {
-                    functionResponses: [{
-                      name: "log_meal",
-                      id: fc.id || "",
-                      response: { status: "shown_to_user" },
-                    }],
-                  },
-                }));
+                // Stop mic and close connection — we have the data we need
+                cancelAnimationFrame(animFrameRef.current);
+                setBars(new Array(16).fill(0));
+                if (workletNodeRef.current) { workletNodeRef.current.disconnect(); workletNodeRef.current = null; }
+                if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+                  audioContextRef.current.close().catch(() => {}); audioContextRef.current = null;
+                }
+                if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+                ws.close();
+                wsRef.current = null;
               }
             }
           }
