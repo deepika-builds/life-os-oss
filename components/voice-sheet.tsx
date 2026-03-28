@@ -375,8 +375,8 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
             nutrients: {
               calories: m.calories, protein: m.protein, carbs: m.carbs,
               fat: m.fat, fiber: m.fiber, saturatedFat: m.saturatedFat,
-              iron: 0, calcium: 0, b12: 0, vitaminD: 0, zinc: 0, magnesium: 0,
-              sodium: 0, sugar: 0, cholesterol: 0,
+              sugar: 0, iron: 0, zinc: 0, magnesium: 0, calcium: 0,
+              b12: 0, vitaminD: 0, folate: 0, potassium: 0, sodium: 0,
             },
           })),
         }),
