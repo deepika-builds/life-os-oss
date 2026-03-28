@@ -1,0 +1,12 @@
+{
+  "name": "gemini-live-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node gemini-proxy.js"
+  },
+  "dependencies": {
+    "ws": "^8.20.0",
+    "dotenv": "^17.3.1"
+  }
+}

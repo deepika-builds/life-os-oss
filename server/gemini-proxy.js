@@ -1,15 +1,18 @@
 // WebSocket proxy: browser → this server → Gemini Live API
 const { WebSocketServer, WebSocket } = require("ws");
-const dotenv = require("dotenv");
-const path = require("path");
 
-dotenv.config({ path: path.join(__dirname, "..", ".env.local") });
+// In production (Railway), env vars are set directly. Locally, read from .env.local
+if (!process.env.GEMINI_API_KEY) {
+  try {
+    require("dotenv").config({ path: require("path").join(__dirname, "..", ".env.local") });
+  } catch {}
+}
 
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 const API_KEY = process.env.GEMINI_API_KEY;
 
 if (!API_KEY) {
-  console.error("GEMINI_API_KEY not set in .env.local");
+  console.error("GEMINI_API_KEY not set");
   process.exit(1);
 }
 
@@ -27,7 +30,6 @@ wss.on("connection", (clientWs) => {
   geminiWs.on("open", () => {
     console.log("[Proxy] Gemini connected, flushing buffer (" + buffer.length + " msgs)");
     geminiReady = true;
-    // Flush any buffered messages
     for (const msg of buffer) {
       geminiWs.send(msg);
     }
@@ -71,4 +73,4 @@ wss.on("connection", (clientWs) => {
   });
 });
 
-console.log(`[Proxy] Gemini Live proxy on ws://localhost:${PORT}`);
+console.log(`[Proxy] Gemini Live proxy on port ${PORT}`);
