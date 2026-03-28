@@ -1,6 +1,4 @@
 // WebSocket proxy: browser → this server → Gemini Live API
-// Keeps the API key server-side and avoids browser WebSocket restrictions
-
 const { WebSocketServer, WebSocket } = require("ws");
 const dotenv = require("dotenv");
 const path = require("path");
@@ -20,23 +18,33 @@ const GEMINI_URL = `wss://generativelanguage.googleapis.com/ws/google.ai.generat
 const wss = new WebSocketServer({ port: PORT });
 
 wss.on("connection", (clientWs) => {
-  console.log("[Proxy] Browser connected");
+  console.log("[Proxy] Browser connected, connecting to Gemini...");
 
-  // Connect to Gemini
   const geminiWs = new WebSocket(GEMINI_URL);
+  let geminiReady = false;
+  const buffer = [];
 
   geminiWs.on("open", () => {
-    console.log("[Proxy] Connected to Gemini Live");
+    console.log("[Proxy] Gemini connected, flushing buffer (" + buffer.length + " msgs)");
+    geminiReady = true;
+    // Flush any buffered messages
+    for (const msg of buffer) {
+      geminiWs.send(msg);
+    }
+    buffer.length = 0;
   });
 
-  // Relay: browser → Gemini
+  // Browser → Gemini (buffer until ready)
   clientWs.on("message", (data) => {
-    if (geminiWs.readyState === WebSocket.OPEN) {
-      geminiWs.send(data.toString());
+    const str = data.toString();
+    if (geminiReady && geminiWs.readyState === WebSocket.OPEN) {
+      geminiWs.send(str);
+    } else {
+      buffer.push(str);
     }
   });
 
-  // Relay: Gemini → browser
+  // Gemini → Browser
   geminiWs.on("message", (data) => {
     if (clientWs.readyState === WebSocket.OPEN) {
       clientWs.send(data.toString());
@@ -45,22 +53,22 @@ wss.on("connection", (clientWs) => {
 
   geminiWs.on("error", (err) => {
     console.error("[Proxy] Gemini error:", err.message);
-    clientWs.close(1011, "Gemini connection error");
+    clientWs.close(1011, "Gemini error");
   });
 
   geminiWs.on("close", (code, reason) => {
     console.log("[Proxy] Gemini closed:", code, reason?.toString());
-    clientWs.close(code, reason?.toString());
+    if (clientWs.readyState === WebSocket.OPEN) clientWs.close(code, reason?.toString());
   });
 
   clientWs.on("close", () => {
     console.log("[Proxy] Browser disconnected");
-    geminiWs.close();
+    if (geminiWs.readyState === WebSocket.OPEN) geminiWs.close();
   });
 
   clientWs.on("error", () => {
-    geminiWs.close();
+    if (geminiWs.readyState === WebSocket.OPEN) geminiWs.close();
   });
 });
 
-console.log(`[Proxy] Gemini Live proxy running on ws://localhost:${PORT}`);
+console.log(`[Proxy] Gemini Live proxy on ws://localhost:${PORT}`);
