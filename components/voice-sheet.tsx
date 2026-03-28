@@ -127,12 +127,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
     setError("");
 
     try {
-      // 1. API key
-      const tokenRes = await fetch("/api/voice/token");
-      if (!tokenRes.ok) throw new Error("GEMINI_API_KEY not configured");
-      const { apiKey } = await tokenRes.json();
-
-      // 2. Mic
+      // 1. Mic (no API key needed — proxy handles it)
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
@@ -189,7 +184,8 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       const hour = new Date().getHours();
       const timeCtx = hour < 10 ? "morning" : hour < 14 ? "lunchtime" : hour < 17 ? "afternoon" : "evening";
 
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${apiKey}`;
+      // Connect via local proxy (keeps API key server-side)
+      const wsUrl = `ws://localhost:3001`;
       const ws = new WebSocket(wsUrl);
 
       const setupTimeout = setTimeout(() => {
