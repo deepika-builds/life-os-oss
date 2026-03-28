@@ -28,23 +28,25 @@ CONVERSATION FLOW:
 3. She might add more items, correct you, or say she's done
 4. Keep chatting naturally until she's done adding food
 5. When she confirms (says "yes", "that's it", "log it", "done", etc.), ONLY THEN call the log_meal function
-6. Do NOT call log_meal until she explicitly confirms
+6. Do NOT call log_meal until she explicitly confirms. Do NOT say "I've logged it" — the app handles the actual logging after the function call.
+
+IMPORTANT: Never tell the user you have logged the meal. Only call the log_meal function. The app will handle confirmation.
 
 NUTRITION KNOWLEDGE:
 - Indian foods: dal ~150cal, roti ~120cal, rice ~200cal/cup, idli ~60cal, dosa ~150cal, paratha ~250cal, sambar ~100cal, rasam ~60cal
 - Auto-detect meal type from time of day if not mentioned
 
-STYLE: Warm, brief, natural. Like a friend helping track food. No robotic responses.
+STYLE: Warm, brief, natural. Like a friend helping track food.
 
 For nutrition questions (how much protein today, etc.), just answer conversationally.`;
 
 const LOG_MEAL_TOOL = {
   name: "log_meal",
-  description: "Log a meal with nutritional breakdown. ONLY call this after the user explicitly confirms they want to log (says 'yes', 'log it', 'done', 'that's it', etc). Do NOT call this immediately after hearing food — have a conversation first.",
+  description: "Log a meal. ONLY call after user explicitly confirms (says 'yes', 'log it', 'done'). Never call immediately after hearing food items.",
   parameters: {
     type: "OBJECT",
     properties: {
-      message: { type: "STRING", description: "Brief confirmation message" },
+      message: { type: "STRING", description: "Brief summary shown to user" },
       mealType: { type: "STRING", enum: ["Breakfast", "Lunch", "Dinner", "Snack"] },
       meals: {
         type: "ARRAY",
@@ -77,44 +79,57 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   const [error, setError] = useState("");
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
 
-  const startingRef = useRef(false);
+  const activeRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const animFrameRef = useRef<number>(0);
   const playbackCtxRef = useRef<AudioContext | null>(null);
+  const audioQueueRef = useRef<{ data: string; }[]>([]);
+  const isPlayingRef = useRef(false);
 
-  // Play PCM16 base64 audio from Gemini
-  const playAudio = useCallback(async (base64: string) => {
-    try {
-      if (!playbackCtxRef.current || playbackCtxRef.current.state === "closed") {
-        playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
-      }
-      const ctx = playbackCtxRef.current;
-      if (ctx.state === "suspended") await ctx.resume();
+  // Queued audio playback — one chunk at a time, no overlap
+  const processAudioQueue = useCallback(async () => {
+    if (isPlayingRef.current || audioQueueRef.current.length === 0) return;
+    isPlayingRef.current = true;
 
-      const binary = atob(base64);
-      const pcm16 = new Int16Array(binary.length / 2);
-      for (let i = 0; i < pcm16.length; i++) {
-        pcm16[i] = binary.charCodeAt(i * 2) | (binary.charCodeAt(i * 2 + 1) << 8);
-      }
-      const float32 = new Float32Array(pcm16.length);
-      for (let i = 0; i < pcm16.length; i++) {
-        float32[i] = pcm16[i] / 32768;
-      }
-      const buffer = ctx.createBuffer(1, float32.length, 24000);
-      buffer.copyToChannel(float32, 0);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
-      source.start();
-    } catch {}
+    while (audioQueueRef.current.length > 0) {
+      const { data: base64 } = audioQueueRef.current.shift()!;
+      try {
+        if (!playbackCtxRef.current || playbackCtxRef.current.state === "closed") {
+          playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+        }
+        const ctx = playbackCtxRef.current;
+        if (ctx.state === "suspended") await ctx.resume();
+
+        const binary = atob(base64);
+        const pcm16 = new Int16Array(binary.length / 2);
+        for (let i = 0; i < pcm16.length; i++) {
+          pcm16[i] = binary.charCodeAt(i * 2) | (binary.charCodeAt(i * 2 + 1) << 8);
+        }
+        const float32 = new Float32Array(pcm16.length);
+        for (let i = 0; i < pcm16.length; i++) {
+          float32[i] = pcm16[i] / 32768;
+        }
+        const buffer = ctx.createBuffer(1, float32.length, 24000);
+        buffer.copyToChannel(float32, 0);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start();
+        await new Promise<void>((r) => { source.onended = () => r(); });
+      } catch {}
+    }
+    isPlayingRef.current = false;
   }, []);
 
   const stopAll = useCallback(() => {
+    activeRef.current = false;
     cancelAnimationFrame(animFrameRef.current);
     setBars(new Array(16).fill(0));
+    audioQueueRef.current = [];
+    isPlayingRef.current = false;
     if (workletNodeRef.current) { workletNodeRef.current.disconnect(); workletNodeRef.current = null; }
     if (audioContextRef.current && audioContextRef.current.state !== "closed") {
       audioContextRef.current.close().catch(() => {}); audioContextRef.current = null;
@@ -127,8 +142,10 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
   }, []);
 
   const startSession = useCallback(async () => {
-    if (startingRef.current || wsRef.current) return;
-    startingRef.current = true;
+    // Prevent double starts
+    if (activeRef.current) return;
+    activeRef.current = true;
+
     setState("connecting");
     setUserText("");
     setGeminiText("");
@@ -137,13 +154,19 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
     setError("");
 
     try {
-      // 1. Mic (no API key needed — proxy handles it)
+      // API key
+      const tokenRes = await fetch("/api/voice/token");
+      if (!tokenRes.ok) throw new Error("GEMINI_API_KEY not configured");
+      const { apiKey: _unused } = await tokenRes.json();
+
+      // Mic
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
+      if (!activeRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
       streamRef.current = stream;
 
-      // 3. Audio context + waveform
+      // Audio context + waveform
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
       const source = audioContext.createMediaStreamSource(stream);
@@ -154,6 +177,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
       const updateBars = () => {
+        if (!activeRef.current) return;
         analyser.getByteFrequencyData(dataArray);
         const newBars: number[] = [];
         for (let i = 0; i < 16; i++) {
@@ -164,7 +188,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       };
       updateBars();
 
-      // 4. PCM16 capture via AudioWorklet
+      // PCM16 capture
       const workletBlob = new Blob([`
         class PCMProcessor extends AudioWorkletProcessor {
           process(inputs) {
@@ -187,33 +211,29 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       source.connect(worklet);
       workletNodeRef.current = worklet;
 
-      // Pre-create playback context (user gesture context)
+      // Playback context (created in user gesture)
       playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
 
-      // 5. Connect WebSocket — v1alpha endpoint!
+      // WebSocket via proxy
       const hour = new Date().getHours();
       const timeCtx = hour < 10 ? "morning" : hour < 14 ? "lunchtime" : hour < 17 ? "afternoon" : "evening";
 
-      // Connect via local proxy (keeps API key server-side)
-      const wsUrl = `ws://localhost:3001`;
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket("ws://localhost:3001");
 
       const setupTimeout = setTimeout(() => {
-        if (ws.readyState !== WebSocket.CLOSED) {
+        if (activeRef.current && ws.readyState !== WebSocket.CLOSED) {
           ws.close();
           setError("Connection timeout. Try again?");
           setState("error");
+          activeRef.current = false;
         }
-      }, 10000);
+      }, 15000);
 
       ws.onopen = () => {
-        // Send setup message — v1alpha uses "setup" field
         ws.send(JSON.stringify({
           setup: {
             model: "models/gemini-3.1-flash-live-preview",
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-            },
+            generationConfig: { responseModalities: ["AUDIO"] },
             systemInstruction: {
               parts: [
                 { text: SYSTEM_INSTRUCTION },
@@ -226,19 +246,19 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       };
 
       ws.onmessage = (event) => {
+        if (!activeRef.current) return;
         try {
           const data = JSON.parse(event.data);
 
-          // Setup complete
           if (data.setupComplete) {
             clearTimeout(setupTimeout);
             setState("listening");
             return;
           }
 
-          // Input transcription
+          // Input transcription — replace, not append (each message is a chunk)
           if (data.serverContent?.inputTranscription?.text) {
-            setUserText((p) => p + data.serverContent.inputTranscription.text);
+            setUserText(data.serverContent.inputTranscription.text);
           }
 
           // Output transcription
@@ -246,12 +266,13 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
             setGeminiText((p) => p + data.serverContent.outputTranscription.text);
           }
 
-          // Model audio response
+          // Model audio
           if (data.serverContent?.modelTurn?.parts) {
             setState("speaking");
             for (const part of data.serverContent.modelTurn.parts) {
               if (part.inlineData?.data) {
-                playAudio(part.inlineData.data);
+                audioQueueRef.current.push({ data: part.inlineData.data });
+                processAudioQueue();
               }
               if (part.text) {
                 setGeminiText((p) => p + part.text);
@@ -259,13 +280,17 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
             }
           }
 
-          // Turn complete
+          // Turn complete — clear transcripts for next turn
           if (data.serverContent?.turnComplete) {
             setState((s) => s === "confirm" ? s : "listening");
-            setTimeout(() => { setUserText(""); setGeminiText(""); }, 2000);
+            // Clear after a short delay so user can read
+            setTimeout(() => {
+              setUserText("");
+              setGeminiText("");
+            }, 1500);
           }
 
-          // Function call: log_meal — stop everything and show confirm
+          // Function call: log_meal
           if (data.toolCall?.functionCalls) {
             for (const fc of data.toolCall.functionCalls) {
               if (fc.name === "log_meal" && fc.args) {
@@ -274,9 +299,10 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                 setPendingMeals(fc.args.meals || []);
                 setState("confirm");
 
-                // Stop mic and close connection — we have the data we need
+                // Stop mic and close — we have the data
                 cancelAnimationFrame(animFrameRef.current);
                 setBars(new Array(16).fill(0));
+                audioQueueRef.current = [];
                 if (workletNodeRef.current) { workletNodeRef.current.disconnect(); workletNodeRef.current = null; }
                 if (audioContextRef.current && audioContextRef.current.state !== "closed") {
                   audioContextRef.current.close().catch(() => {}); audioContextRef.current = null;
@@ -284,6 +310,7 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
                 if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
                 ws.close();
                 wsRef.current = null;
+                activeRef.current = false;
               }
             }
           }
@@ -292,32 +319,26 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
 
       ws.onerror = () => {
         clearTimeout(setupTimeout);
-        setError("Connection error. Try again?");
-        setState("error");
+        if (activeRef.current) {
+          setError("Connection error. Try again?");
+          setState("error");
+          activeRef.current = false;
+        }
       };
 
-      ws.onclose = () => {
-        clearTimeout(setupTimeout);
-      };
-
+      ws.onclose = () => { clearTimeout(setupTimeout); };
       wsRef.current = ws;
 
-      // 6. Stream audio to Gemini
+      // Stream audio
       worklet.port.onmessage = (e: MessageEvent) => {
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
+        if (wsRef.current?.readyState === WebSocket.OPEN && activeRef.current) {
           const pcm = new Uint8Array(e.data);
           let binary = "";
           for (let i = 0; i < pcm.length; i++) {
             binary += String.fromCharCode(pcm[i]);
           }
-          const base64 = btoa(binary);
           wsRef.current.send(JSON.stringify({
-            realtimeInput: {
-              audio: {
-                data: base64,
-                mimeType: "audio/pcm;rate=16000",
-              },
-            },
+            realtimeInput: { audio: { data: btoa(binary), mimeType: "audio/pcm;rate=16000" } },
           }));
         }
       };
@@ -325,18 +346,15 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
       console.error("[Voice] Setup failed:", err);
       setError(err.message || "Could not start voice session.");
       setState("error");
+      activeRef.current = false;
     }
-  }, [playAudio, stopAll]);
+  }, [processAudioQueue]);
 
   useEffect(() => {
     if (open) {
-      startingRef.current = false;
       startSession();
     }
-    return () => {
-      startingRef.current = false;
-      stopAll();
-    };
+    return () => { stopAll(); };
   }, [open]);
 
   const handleConfirm = async () => {
@@ -439,12 +457,8 @@ export function VoiceSheet({ open, onClose }: VoiceSheetProps) {
 
               {state === "confirm" && (
                 <div className="flex flex-col gap-4">
-                  {userText && (
-                    <div><p className="text-xs text-text-subtle mb-1">You said</p>
-                    <p className="text-sm text-text-secondary">{userText}</p></div>
-                  )}
                   <div className="bg-surface rounded-2xl p-4">
-                    <p className="text-xs text-text-subtle mb-1">Gemini</p>
+                    <p className="text-xs text-text-subtle mb-1">Ready to log</p>
                     <p className="text-sm text-text-primary">{pendingMessage}</p>
                     {pendingMeals.length > 0 && (
                       <div className="mt-3 space-y-2">
