@@ -220,7 +220,10 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
       const hour = new Date().getHours();
       const timeCtx = hour < 10 ? "morning" : hour < 14 ? "lunchtime" : hour < 17 ? "afternoon" : "evening";
 
-      const proxyUrl = process.env.NEXT_PUBLIC_GEMINI_PROXY_URL || "ws://localhost:3001";
+      const isLocal = typeof window !== "undefined" && window.location.hostname === "localhost";
+      const proxyUrl = isLocal
+        ? "ws://localhost:3001"
+        : (process.env.NEXT_PUBLIC_GEMINI_PROXY_URL || "wss://diplomatic-courage-production.up.railway.app");
       const ws = new WebSocket(proxyUrl);
 
       const setupTimeout = setTimeout(() => {
