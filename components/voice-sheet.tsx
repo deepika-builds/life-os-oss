@@ -243,11 +243,6 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
               responseModalities: ["AUDIO"],
               temperature: 0.3,
             },
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: "Aoede" },
-              },
-            },
             systemInstruction: {
               parts: [
                 { text: SYSTEM_INSTRUCTION },
