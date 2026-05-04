@@ -273,29 +273,125 @@ export function calculateCycleStatus(entries: CycleEntry[]): CycleStatus | null 
   };
 }
 
-// ── Phase Tips ───────────────────────────────────────────
-export function getPhaseTips(phase: CyclePhase): { nutrition: string; fitness: string; wellness: string } {
-  const tips: Record<CyclePhase, { nutrition: string; fitness: string; wellness: string }> = {
-    Menstrual: {
-      nutrition: "Focus on iron-rich foods (spinach, lentils), warm meals, and anti-inflammatory spices like turmeric.",
-      fitness: "Light movement — gentle yoga, walks. Listen to your body and rest if needed.",
-      wellness: "Prioritize rest and self-care. Journal, meditate, and reduce commitments.",
-    },
-    Follicular: {
-      nutrition: "Increase protein and complex carbs. Great time for trying new recipes and fresh foods.",
-      fitness: "Energy is rising — try new workouts, HIIT, strength training. Push yourself!",
-      wellness: "Creativity peaks. Start new projects, brainstorm content ideas, and socialize.",
-    },
-    Ovulation: {
-      nutrition: "Light, fresh meals. Focus on fiber and antioxidant-rich foods.",
-      fitness: "Peak performance window — go for PRs, high-intensity workouts, and group classes.",
-      wellness: "Most social and confident phase. Great for networking, recording content, and meetings.",
-    },
-    Luteal: {
-      nutrition: "Complex carbs, magnesium-rich foods (dark chocolate, nuts). Stay hydrated.",
-      fitness: "Moderate intensity — strength training, pilates, steady cardio. Avoid overexertion.",
-      wellness: "Focus on routine tasks, organization, and winding down. Extra sleep helps.",
-    },
+// ── Phase Guidance (day-specific) ───────────────────────
+export interface PhaseGuidance {
+  headline: string;
+  mood: string;
+  nutrition: string;
+  workout: string;
+  wellness: string;
+}
+
+export function getPhaseGuidance(phase: CyclePhase, phaseDay: number, phaseTotalDays: number): PhaseGuidance {
+  const progress = phaseTotalDays > 1 ? (phaseDay - 1) / (phaseTotalDays - 1) : 0;
+  const isEarly = progress <= 0.33;
+  const isMid = progress > 0.33 && progress <= 0.66;
+
+  if (phase === "Menstrual") {
+    if (isEarly) {
+      return {
+        headline: phaseDay === 1 ? "Day 1 — flow beginning" : "Heavy flow, rest is the priority",
+        mood: "Low energy and cramping are expected. This is your most inward day — honour it.",
+        nutrition: "Iron is urgent: eat spinach, lentils, or beets with a vitamin C source to absorb it better. Ginger or turmeric tea helps with cramps.",
+        workout: "Rest or 15–20 min of gentle yoga only. Nothing high intensity. A slow walk fully counts.",
+        wellness: "Hot water bottle, extra sleep, clear your calendar if you can. This isn't weakness — it's smart recovery.",
+      };
+    }
+    if (isMid) {
+      return {
+        headline: "Flow tapering, some relief",
+        mood: "Slightly more energy than days 1–2. Still introspective but noticeably lighter.",
+        nutrition: "Warm soups, dal, and iron-rich meals. Avoid cold or raw foods — digestion prefers warmth right now.",
+        workout: "Gentle stretching, yin yoga, or a short walk. Check in with your body before deciding.",
+        wellness: "Journaling hits different during menstruation — clarity and insights tend to surface. Give it 10 minutes today.",
+      };
+    }
+    return {
+      headline: "Flow lightening, energy returning",
+      mood: "You'll feel a real shift today — estrogen is beginning to rise. Mood is lifting.",
+      nutrition: "Keep rebuilding iron stores. Dark leafy greens with every meal, turmeric in your cooking for anti-inflammation.",
+      workout: "Easy jog or beginner Pilates. Your body is coming back online — see what feels good.",
+      wellness: "Set intentions for the cycle ahead. You're emerging — use this moment to plan what you want to create.",
+    };
+  }
+
+  if (phase === "Follicular") {
+    if (isEarly) {
+      return {
+        headline: "Estrogen rising, energy building",
+        mood: "Optimistic, curious, and clearer-headed. Creative energy is starting to flow.",
+        nutrition: "Protein and complex carbs to fuel the energy surge — eggs, legumes, whole grains. Fermented foods support estrogen clearance.",
+        workout: "Light cardio, yoga flows, or easy strength training. Build momentum gradually.",
+        wellness: "Try something new — a different workout, a fresh content angle, or a recipe you've been saving. Your brain is primed for novelty.",
+      };
+    }
+    if (isMid) {
+      return {
+        headline: "Motivation climbing, mind is sharp",
+        mood: "Social, motivated, quick-thinking. You're in a natural flow state right now.",
+        nutrition: "Higher protein to match your output — chicken, fish, paneer, tofu, eggs. Your muscles are primed to respond.",
+        workout: "Push it: HIIT, strength training, dance. Your body is recovering faster than usual.",
+        wellness: "Schedule demanding work, pitching, and social plans this week. Your capacity is genuinely higher than average.",
+      };
+    }
+    return {
+      headline: "Approaching peak — most magnetic phase is next",
+      mood: "Confident, communicative, energetic. This is one of your best windows of the whole cycle.",
+      nutrition: "Fibre-rich and antioxidant foods — berries, broccoli, flaxseeds — to support estrogen metabolism.",
+      workout: "Go for personal records. Strength and endurance are near peak. Don't hold back.",
+      wellness: "Bold moves now: pitch, post, film, reach out. Your confidence is real and it shows.",
+    };
+  }
+
+  if (phase === "Ovulation") {
+    if (progress <= 0.5) {
+      return {
+        headline: "Ovulation — your peak window",
+        mood: "Maximum confidence, warmth, and charisma. You're at your most magnetic right now.",
+        nutrition: "Light and clean: salads, fresh fruit, leafy greens. Skip heavy meals that cause bloating.",
+        workout: "Your strongest performance day. Best time for PRs, competitions, or intense classes.",
+        wellness: "Show up fully — record content, lead the meeting, have the conversation you've been putting off. You're radiant.",
+      };
+    }
+    return {
+      headline: "Ovulation wrapping up",
+      mood: "Still high energy but a subtle shift is beginning as progesterone starts to rise.",
+      nutrition: "Start introducing magnesium-rich foods (pumpkin seeds, dark chocolate, almonds) to ease the luteal transition.",
+      workout: "High intensity still works well. Enjoy peak performance while it lasts.",
+      wellness: "Wrap up big commitments and creative pushes. The wind-down begins in a few days.",
+    };
+  }
+
+  // Luteal
+  if (isEarly) {
+    return {
+      headline: "Luteal begins — grounded and focused",
+      mood: "Calm, detail-oriented, and internally focused. Progesterone has a grounding effect.",
+      nutrition: "Magnesium (nuts, seeds, dark leafy greens) and B vitamins to support your nervous system. Start reducing sugar now.",
+      workout: "Strength training and moderate cardio still work well. Body temperature is slightly elevated — stay hydrated.",
+      wellness: "Deep work mode: editing, analysing, organising, finishing things you started. You're efficient right now.",
+    };
+  }
+  if (isMid) {
+    return {
+      headline: "PMS window — mood shifts are hormonal, not you",
+      mood: "Irritability, sensitivity, or low mood may show up. This is progesterone + estrogen drop. It's not a character flaw.",
+      nutrition: "Complex carbs reduce cravings — sweet potato, oats, brown rice. Dark chocolate (70%+) for magnesium. Cut back on caffeine.",
+      workout: "Moderate intensity: Pilates, steady cardio, strength at 70–80%. Honour your fatigue signals — don't bulldoze through them.",
+      wellness: "Journal the frustrations instead of acting on them. Baths, early bedtimes, and saying no to social obligations go a long way.",
+    };
+  }
+  return {
+    headline: "Pre-menstrual — rest is productive",
+    mood: "Fatigue, low mood, or tearfulness are common. Your period is days away. You're not broken.",
+    nutrition: "Warming comfort foods: soups, dahl, herbal teas. Avoid alcohol and excess caffeine — they amplify PMS symptoms significantly.",
+    workout: "Gentle movement only: walks, restorative yoga, stretching. Do not push through fatigue.",
+    wellness: "Your body is preparing to shed. Reduce commitments, protect your sleep, and be genuinely kind to yourself.",
   };
-  return tips[phase];
+}
+
+// ── Kept for backwards compatibility ────────────────────
+export function getPhaseTips(phase: CyclePhase): { nutrition: string; fitness: string; wellness: string } {
+  const g = getPhaseGuidance(phase, 1, 5);
+  return { nutrition: g.nutrition, fitness: g.workout, wellness: g.wellness };
 }

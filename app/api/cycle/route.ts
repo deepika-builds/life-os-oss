@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   getCycleEntries,
   calculateCycleStatus,
-  getPhaseTips,
+  getPhaseGuidance,
   createCycleEntry,
   updateCycleEntry,
 } from "@/lib/cycle";
@@ -16,8 +16,15 @@ export async function GET() {
       return NextResponse.json({ status: null, tips: null, entries: [] });
     }
 
-    const tips = getPhaseTips(status.currentPhase);
-    return NextResponse.json({ status, tips, entries: entries.slice(0, 3) });
+    const guidance = getPhaseGuidance(status.currentPhase, status.phaseDay, status.phaseTotalDays);
+
+    // Parse mood and symptoms from most recent cycle entry
+    const currentEntry = entries[0];
+    const moodEntry = currentEntry?.symptoms?.find((s: string) => s.startsWith("Mood: "));
+    const todayMood = moodEntry ? moodEntry.replace("Mood: ", "") : "";
+    const todaySymptoms = currentEntry?.symptoms?.filter((s: string) => !s.startsWith("Mood: ")) ?? [];
+
+    return NextResponse.json({ status, guidance, todayMood, todaySymptoms, entries: entries.slice(0, 3) });
   } catch (error) {
     console.error("Cycle GET error:", error);
     return NextResponse.json({ error: "Failed to fetch cycle data" }, { status: 500 });
@@ -85,6 +92,19 @@ export async function POST(request: NextRequest) {
       });
 
       return NextResponse.json({ periodEnd: today, periodLength });
+    }
+
+    if (action === "log_daily") {
+      const entries = await getCycleEntries(1);
+      if (entries.length === 0) {
+        return NextResponse.json({ error: "No active cycle found" }, { status: 400 });
+      }
+      const current = entries[0];
+      const { mood, symptoms }: { mood?: string; symptoms?: string[] } = body;
+      const symptomList: string[] = symptoms ?? [];
+      if (mood) symptomList.unshift(`Mood: ${mood}`);
+      await updateCycleEntry(current.id, { symptoms: symptomList });
+      return NextResponse.json({ ok: true });
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import type { CyclePhase } from "@/lib/cycle";
+import type { PhaseGuidance } from "@/lib/cycle";
 
 interface CycleStatus {
   currentPhase: CyclePhase;
@@ -18,15 +19,11 @@ interface CycleStatus {
   daysUntilPeriod: number;
 }
 
-interface CycleTips {
-  nutrition: string;
-  fitness: string;
-  wellness: string;
-}
-
 interface CycleData {
   status: CycleStatus | null;
-  tips: CycleTips | null;
+  guidance: PhaseGuidance | null;
+  todayMood: string;
+  todaySymptoms: string[];
 }
 
 const PHASE_COLORS: Record<CyclePhase, string> = {
@@ -50,16 +47,36 @@ const PHASE_TEXT: Record<CyclePhase, string> = {
   Luteal: "text-phase-luteal",
 };
 
+const MOOD_OPTIONS = ["Great", "Good", "Okay", "Low", "Anxious", "Irritable"];
+const MOOD_EMOJIS: Record<string, string> = {
+  Great: "✨", Good: "🙂", Okay: "😐", Low: "😔", Anxious: "😰", Irritable: "😤",
+};
+
+const SYMPTOM_OPTIONS = [
+  "Cramps", "Bloating", "Headache", "Fatigue", "Back pain",
+  "Breast tenderness", "Nausea", "Spotting", "Insomnia", "Acne", "Food cravings",
+];
+
 export default function CyclePage() {
   const [data, setData] = useState<CycleData | null>(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
 
+  // Symptom/mood logging state
+  const [selectedMood, setSelectedMood] = useState("");
+  const [selectedSymptoms, setSelectedSymptoms] = useState<string[]>([]);
+  const [logSaved, setLogSaved] = useState(false);
+  const [logSaving, setLogSaving] = useState(false);
+
   const fetchData = () => {
     setLoading(true);
     fetch("/api/cycle")
       .then((r) => r.json())
-      .then(setData)
+      .then((d: CycleData) => {
+        setData(d);
+        setSelectedMood(d.todayMood ?? "");
+        setSelectedSymptoms(d.todaySymptoms ?? []);
+      })
       .catch(() => setData(null))
       .finally(() => setLoading(false));
   };
@@ -84,6 +101,34 @@ export default function CyclePage() {
     }
   };
 
+  const handleLogDaily = async () => {
+    setLogSaving(true);
+    setLogSaved(false);
+    try {
+      await fetch("/api/cycle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "log_daily",
+          mood: selectedMood || undefined,
+          symptoms: selectedSymptoms,
+        }),
+      });
+      setLogSaved(true);
+    } catch {
+      // silently fail
+    } finally {
+      setLogSaving(false);
+    }
+  };
+
+  const toggleSymptom = (s: string) => {
+    setSelectedSymptoms((prev) =>
+      prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s]
+    );
+    setLogSaved(false);
+  };
+
   if (loading) {
     return (
       <main className="px-5 pb-28">
@@ -99,7 +144,7 @@ export default function CyclePage() {
   }
 
   const status = data?.status;
-  const tips = data?.tips;
+  const guidance = data?.guidance;
 
   return (
     <main className="px-5 pb-28">
@@ -139,13 +184,122 @@ export default function CyclePage() {
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-text-subtle text-xs">Phase day</p>
+                <p className="text-text-subtle text-xs mb-1">Phase progress</p>
                 <p className="font-display text-2xl font-bold">
                   {status.phaseDay}
                   <span className="text-text-subtle text-base font-normal">/{status.phaseTotalDays}</span>
                 </p>
+                {/* Mini phase progress bar */}
+                <div className="mt-2 h-1.5 w-20 bg-white/40 rounded-full overflow-hidden ml-auto">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.round((status.phaseDay / status.phaseTotalDays) * 100)}%`,
+                      backgroundColor: PHASE_COLORS[status.currentPhase],
+                    }}
+                  />
+                </div>
               </div>
             </div>
+          </div>
+
+          {/* Today's Guidance */}
+          {guidance && (
+            <div className="bg-surface rounded-2xl p-5 space-y-4">
+              <div>
+                <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-1">Today's Guidance</h2>
+                <p className={`text-sm font-semibold ${PHASE_TEXT[status.currentPhase]}`}>
+                  {guidance.headline}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex gap-3">
+                  <span className="text-base mt-0.5 flex-shrink-0">🧠</span>
+                  <div>
+                    <p className="text-[11px] font-semibold text-text-secondary uppercase tracking-wide">Mood &amp; Energy</p>
+                    <p className="text-sm text-text-subtle mt-0.5 leading-relaxed">{guidance.mood}</p>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <span className="text-base mt-0.5 flex-shrink-0">🥗</span>
+                  <div>
+                    <p className="text-[11px] font-semibold text-text-secondary uppercase tracking-wide">Nutrition</p>
+                    <p className="text-sm text-text-subtle mt-0.5 leading-relaxed">{guidance.nutrition}</p>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <span className="text-base mt-0.5 flex-shrink-0">💪</span>
+                  <div>
+                    <p className="text-[11px] font-semibold text-text-secondary uppercase tracking-wide">Workout</p>
+                    <p className="text-sm text-text-subtle mt-0.5 leading-relaxed">{guidance.workout}</p>
+                  </div>
+                </div>
+                <div className="flex gap-3">
+                  <span className="text-base mt-0.5 flex-shrink-0">🌿</span>
+                  <div>
+                    <p className="text-[11px] font-semibold text-text-secondary uppercase tracking-wide">Wellness</p>
+                    <p className="text-sm text-text-subtle mt-0.5 leading-relaxed">{guidance.wellness}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Log Today — Mood & Symptoms */}
+          <div className="bg-surface rounded-2xl p-5 space-y-4">
+            <h2 className="text-xs text-text-subtle uppercase tracking-widest">Log Today</h2>
+
+            {/* Mood */}
+            <div>
+              <p className="text-xs font-medium text-text-secondary mb-2">How are you feeling?</p>
+              <div className="grid grid-cols-3 gap-2">
+                {MOOD_OPTIONS.map((mood) => (
+                  <button
+                    key={mood}
+                    onClick={() => { setSelectedMood(selectedMood === mood ? "" : mood); setLogSaved(false); }}
+                    className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                      selectedMood === mood
+                        ? "bg-text-primary text-white"
+                        : "bg-white text-text-secondary"
+                    }`}
+                  >
+                    <span>{MOOD_EMOJIS[mood]}</span>
+                    <span>{mood}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Physical Symptoms */}
+            <div>
+              <p className="text-xs font-medium text-text-secondary mb-2">Physical symptoms</p>
+              <div className="flex flex-wrap gap-2">
+                {SYMPTOM_OPTIONS.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => toggleSymptom(s)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                      selectedSymptoms.includes(s)
+                        ? "bg-phase-menstrual/20 text-phase-menstrual border border-phase-menstrual/30"
+                        : "bg-white text-text-secondary"
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={handleLogDaily}
+              disabled={logSaving || (!selectedMood && selectedSymptoms.length === 0)}
+              className={`w-full py-3 rounded-2xl font-semibold text-sm transition-all active:scale-[0.98] disabled:opacity-40 ${
+                logSaved ? "bg-status-green text-white" : "bg-text-primary text-white"
+              }`}
+            >
+              {logSaving ? "Saving..." : logSaved ? "Saved" : "Save Today's Log"}
+            </button>
           </div>
 
           {/* Next Period Prediction */}
@@ -167,9 +321,7 @@ export default function CyclePage() {
                 <p className="text-sm text-text-subtle mt-1">
                   Expected around{" "}
                   {new Date(status.nextPeriodDate).toLocaleDateString("en-US", {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
+                    weekday: "short", month: "short", day: "numeric",
                   })}
                 </p>
               </div>
@@ -181,9 +333,7 @@ export default function CyclePage() {
                 <p className="text-sm text-text-subtle mt-1">
                   Was expected{" "}
                   {new Date(status.nextPeriodDate).toLocaleDateString("en-US", {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
+                    weekday: "short", month: "short", day: "numeric",
                   })}
                 </p>
               </div>
@@ -244,30 +394,6 @@ export default function CyclePage() {
             </div>
           </div>
 
-          {/* Phase Tips */}
-          {tips && (
-            <div className="bg-surface rounded-2xl p-5">
-              <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3">
-                {status.currentPhase} Phase Tips
-              </h2>
-              <div className="space-y-3">
-                {[
-                  { label: "Nutrition", emoji: "🥗", text: tips.nutrition },
-                  { label: "Fitness", emoji: "💪", text: tips.fitness },
-                  { label: "Wellness", emoji: "🧘", text: tips.wellness },
-                ].map(({ label, emoji, text }) => (
-                  <div key={label} className="flex gap-3">
-                    <span className="text-lg mt-0.5">{emoji}</span>
-                    <div>
-                      <p className="text-xs font-semibold text-text-secondary">{label}</p>
-                      <p className="text-sm text-text-subtle mt-0.5 leading-relaxed">{text}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           {/* Recent Cycles */}
           {status.recentCycles.length > 0 && (
             <div className="bg-surface rounded-2xl p-5">
@@ -278,9 +404,7 @@ export default function CyclePage() {
                     <div>
                       <p className="text-sm font-semibold">
                         {new Date(cycle.start).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
+                          month: "short", day: "numeric", year: "numeric",
                         })}
                       </p>
                       <p className="text-xs text-text-subtle">{cycle.periodLength} day period</p>
