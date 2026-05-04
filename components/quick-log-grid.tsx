@@ -60,7 +60,7 @@ export function QuickLogGrid({ foods, onSelectMultiple }: QuickLogGridProps) {
           <p className="text-xs text-text-subtle uppercase tracking-wide mb-2">
             Daily staples
           </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-2">
             {staples.map((f) => (
               <MealCard
                 key={f.id}
@@ -77,7 +77,7 @@ export function QuickLogGrid({ foods, onSelectMultiple }: QuickLogGridProps) {
           <p className="text-xs text-text-subtle uppercase tracking-wide mb-2">
             Regulars
           </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-2">
             {regulars.map((f) => (
               <MealCard
                 key={f.id}
@@ -94,7 +94,7 @@ export function QuickLogGrid({ foods, onSelectMultiple }: QuickLogGridProps) {
           <p className="text-xs text-text-subtle uppercase tracking-wide mb-2">
             Other saved
           </p>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-2">
             {rest.map((f) => (
               <MealCard
                 key={f.id}

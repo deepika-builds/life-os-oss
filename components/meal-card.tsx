@@ -16,28 +16,30 @@ export function MealCard({ food, onToggle, selected }: MealCardProps) {
   return (
     <button
       onClick={() => onToggle(food)}
-      className={`border rounded-lg p-3 text-left transition-colors relative ${
+      className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-left transition-colors ${
         selected
-          ? "border-text-primary bg-text-primary/5"
-          : "border-border hover:bg-gray-50"
+          ? "bg-text-primary/8 border border-text-primary/20"
+          : "bg-surface border border-transparent"
       }`}
     >
-      {selected && (
-        <span className="absolute top-2 right-2 w-5 h-5 bg-text-primary text-white rounded-full flex items-center justify-center text-[10px] font-bold">
-          &#10003;
-        </span>
-      )}
-      <p className="font-medium text-sm truncate pr-5">{food.name}</p>
-      <p className="text-xs text-text-subtle mt-1">{food.customPortion}</p>
-      <div className="flex gap-3 mt-2 text-xs text-text-subtle">
-        <span>{food.nutrients.calories} kcal</span>
-        <span>{food.nutrients.protein}g P</span>
+      <div className="flex items-center gap-3 min-w-0 flex-1">
+        {selected && (
+          <span className="flex-shrink-0 w-5 h-5 bg-text-primary text-white rounded-full flex items-center justify-center text-[10px] font-bold">
+            &#10003;
+          </span>
+        )}
+        {!selected && (
+          <span className="flex-shrink-0 w-5 h-5 rounded-full border border-border" />
+        )}
+        <div className="min-w-0">
+          <p className="font-medium text-sm truncate">{food.name}</p>
+          <p className="text-xs text-text-subtle truncate">{food.customPortion}</p>
+        </div>
       </div>
-      {hasRecipe && (
-        <p className="text-[10px] text-text-secondary mt-1.5 underline underline-offset-2">
-          View recipe
-        </p>
-      )}
+      <div className="flex-shrink-0 text-right ml-3">
+        <p className="text-sm font-semibold">{food.nutrients.calories}</p>
+        <p className="text-[10px] text-text-subtle">kcal · {food.nutrients.protein}g P</p>
+      </div>
     </button>
   );
 }

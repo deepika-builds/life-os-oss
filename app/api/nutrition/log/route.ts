@@ -9,16 +9,10 @@ export async function POST(request: NextRequest) {
     if (!body.date || !body.mealType || !body.items?.length) {
       return NextResponse.json({ error: "date, mealType, and items are required" }, { status: 400 });
     }
-    const totalNutrients = sumNutrients(body.items.map((item) => item.nutrients));
-    // Build a readable name from the food items
-    const foodNames = body.items.map((item) => item.name).join(", ");
-    const logId = await createDailyLog({
-      date: body.date, mealType: body.mealType, inputMethod: body.inputMethod,
-      nutrients: totalNutrients, hungerLevel: body.hungerLevel,
-      notes: body.notes,
-      name: foodNames,
-    });
+
+    const logIds: string[] = [];
     const itemIds: string[] = [];
+
     for (const item of body.items) {
       let foodItemId = item.foodItemId;
       if (!foodItemId && item.saveToLibrary) {
@@ -30,6 +24,15 @@ export async function POST(request: NextRequest) {
           frequency: "Occasional", source: "Home-cooked",
         });
       }
+
+      const logId = await createDailyLog({
+        date: body.date, mealType: body.mealType, inputMethod: body.inputMethod,
+        nutrients: item.nutrients, hungerLevel: body.hungerLevel,
+        notes: body.notes,
+        name: item.name,
+      });
+      logIds.push(logId);
+
       const itemId = await createMealLogItem({
         parentLogId: logId, foodItemId: foodItemId ?? "",
         quantity: item.quantity, portionDescription: item.portionDescription,
@@ -37,7 +40,9 @@ export async function POST(request: NextRequest) {
       });
       itemIds.push(itemId);
     }
-    return NextResponse.json({ logId, itemIds, totalNutrients });
+
+    const totalNutrients = sumNutrients(body.items.map((item) => item.nutrients));
+    return NextResponse.json({ logId: logIds[0], logIds, itemIds, totalNutrients });
   } catch (error) {
     console.error("Meal logging error:", error);
     return NextResponse.json({ error: "Failed to log meal" }, { status: 500 });

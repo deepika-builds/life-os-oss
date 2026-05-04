@@ -9,7 +9,7 @@ import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 
 type Tab = "manual" | "voice" | "quick" | "photo" | "search";
-type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack" | "Supplement";
+type MealType = "Breakfast" | "Mid Morning Snack" | "Lunch" | "Dinner" | "Evening Snack" | "Snack" | "Supplement";
 
 export default function LogFoodPage() {
   const [tab, setTab] = useState<Tab>(() => {
@@ -46,9 +46,11 @@ export default function LogFoodPage() {
   useEffect(() => {
     const hour = new Date().getHours();
     if (hour < 10) setMealType("Breakfast");
+    else if (hour < 12) setMealType("Mid Morning Snack");
     else if (hour < 14) setMealType("Lunch");
-    else if (hour < 17) setMealType("Snack");
-    else setMealType("Dinner");
+    else if (hour < 17) setMealType("Evening Snack");
+    else if (hour < 20) setMealType("Dinner");
+    else setMealType("Snack");
   }, []);
 
   const analyzeText = async (text: string) => {
@@ -160,7 +162,7 @@ export default function LogFoodPage() {
     }
   };
 
-  const MEAL_TYPES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack", "Supplement"];
+  const MEAL_TYPES: MealType[] = ["Breakfast", "Mid Morning Snack", "Lunch", "Dinner", "Evening Snack", "Snack", "Supplement"];
   const TABS: { key: Tab; label: string }[] = [
     { key: "manual", label: "Type" },
     { key: "voice", label: "Voice" },

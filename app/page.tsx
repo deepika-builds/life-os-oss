@@ -260,8 +260,10 @@ export default function Home() {
           if (totalCal === 0) return null;
           const MEAL_COLORS: Record<string, string> = {
             Breakfast: "#404040",
+            "Mid Morning Snack": "#5a5a5a",
             Lunch: "#6b6b6b",
             Dinner: "#999999",
+            "Evening Snack": "#b0b0b0",
             Snack: "#bbbbbb",
             Supplement: "#d9d9d9",
           };
