@@ -199,9 +199,13 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
     setError("");
 
     try {
-      const tokenRes = await fetch("/api/voice/token");
-      if (!tokenRes.ok) throw new Error("GEMINI_API_KEY not configured");
-      await tokenRes.json();
+      const tokenRes = await fetch("/api/voice/gemini-token", { method: "POST" });
+      if (!tokenRes.ok) {
+        const errBody = await tokenRes.json().catch(() => ({}));
+        throw new Error(errBody.error || "Failed to mint Gemini token");
+      }
+      const { token: ephemeralToken } = await tokenRes.json();
+      if (!ephemeralToken) throw new Error("No token returned");
 
       const snapshot = await fetchSessionSnapshot();
       const systemInstruction = buildSystemInstruction(snapshot);
@@ -265,11 +269,12 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
 
       playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
 
-      const isLocal = typeof window !== "undefined" && window.location.hostname === "localhost";
-      const proxyUrl = isLocal
-        ? "ws://localhost:3001"
-        : process.env.NEXT_PUBLIC_GEMINI_PROXY_URL || "wss://diplomatic-courage-production.up.railway.app";
-      const ws = new WebSocket(proxyUrl);
+      // Direct connection to Gemini Live with the ephemeral token — no proxy.
+      const ws = new WebSocket(
+        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?access_token=${encodeURIComponent(
+          ephemeralToken
+        )}`
+      );
 
       const setupTimeout = setTimeout(() => {
         if (activeRef.current && ws.readyState !== WebSocket.CLOSED) {
