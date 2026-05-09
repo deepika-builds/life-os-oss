@@ -49,3 +49,6 @@ next-env.d.ts
 
 # superpowers brainstorm
 .superpowers/
+
+# voice eval logs (local only)
+data/voice-eval/*.jsonl
