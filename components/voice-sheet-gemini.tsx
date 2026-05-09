@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import { GoogleGenAI, Modality, type Session, type LiveServerMessage } from "@google/genai";
 import { getGeminiTools } from "@/lib/voice-context/gemini-adapter";
 import { fetchSessionSnapshot, buildSystemInstruction } from "@/lib/voice-context/session-context";
 import { executeTool, isLogMealHandoff, type LogMealHandoff } from "@/lib/voice-context/tool-functions";
@@ -23,6 +24,8 @@ interface VoiceSheetGeminiProps {
 
 type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "processing" | "error" | "success";
 
+const MODEL = "gemini-live-2.5-flash-preview";
+
 function logEvent(event: string, payload?: unknown) {
   fetch("/api/voice/eval-log", {
     method: "POST",
@@ -42,7 +45,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
   const [bars, setBars] = useState<number[]>(new Array(16).fill(0));
 
   const activeRef = useRef(false);
-  const wsRef = useRef<WebSocket | null>(null);
+  const sessionRef = useRef<Session | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -118,11 +121,11 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    if (wsRef.current) {
+    if (sessionRef.current) {
       try {
-        wsRef.current.close();
+        sessionRef.current.close();
       } catch {}
-      wsRef.current = null;
+      sessionRef.current = null;
     }
     if (playbackCtxRef.current && playbackCtxRef.current.state !== "closed") {
       playbackCtxRef.current.close().catch(() => {});
@@ -130,58 +133,49 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
     }
   }, []);
 
-  const sendToolResponse = useCallback(
-    (id: string, name: string, response: unknown) => {
-      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
-      wsRef.current.send(
-        JSON.stringify({
-          toolResponse: {
-            functionResponses: [{ id, name, response: { output: response } }],
-          },
-        })
-      );
-    },
-    []
-  );
-
   const handleToolCall = useCallback(
     async (
-      fc: { id?: string; name: string; args?: Record<string, unknown> },
+      fc: { id?: string; name?: string; args?: Record<string, unknown> },
       onLogMeal: (handoff: LogMealHandoff) => void
     ) => {
       const callId = fc.id ?? "";
+      const name = fc.name ?? "";
       const start = Date.now();
-      logEvent("tool_call_attempt", { name: fc.name, args: fc.args });
+      logEvent("tool_call_attempt", { name, args: fc.args });
       toolCallCountRef.current += 1;
 
       try {
-        const result = await executeTool(fc.name, fc.args ?? {});
+        const result = await executeTool(name, fc.args ?? {});
         logEvent("tool_call_complete", {
-          name: fc.name,
+          name,
           latency_ms: Date.now() - start,
           success: true,
         });
 
         if (isLogMealHandoff(result)) {
-          // log_meal: hand off to UI confirm flow, ack to model with a short note,
-          // close WS — the user is now in the confirm screen.
-          sendToolResponse(callId, fc.name, { logged: false, status: "awaiting user confirmation in UI" });
+          sessionRef.current?.sendToolResponse({
+            functionResponses: [{ id: callId, name, response: { output: { logged: false, status: "awaiting user confirmation in UI" } } }],
+          });
           onLogMeal(result);
         } else {
-          sendToolResponse(callId, fc.name, result);
+          sessionRef.current?.sendToolResponse({
+            functionResponses: [{ id: callId, name, response: { output: result } }],
+          });
         }
       } catch (err) {
         errorCountRef.current += 1;
         logEvent("tool_call_complete", {
-          name: fc.name,
+          name,
           latency_ms: Date.now() - start,
           success: false,
           error: (err as Error).message,
         });
-        sendToolResponse(callId, fc.name, { error: (err as Error).message });
+        sessionRef.current?.sendToolResponse({
+          functionResponses: [{ id: callId, name, response: { output: { error: (err as Error).message } } }],
+        });
       }
     },
-    [sendToolResponse]
+    []
   );
 
   const startSession = useCallback(async () => {
@@ -199,6 +193,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
     setError("");
 
     try {
+      // 1. Mint ephemeral token
       const tokenRes = await fetch("/api/voice/gemini-token", { method: "POST" });
       if (!tokenRes.ok) {
         const errBody = await tokenRes.json().catch(() => ({}));
@@ -207,9 +202,11 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
       const { token: ephemeralToken } = await tokenRes.json();
       if (!ephemeralToken) throw new Error("No token returned");
 
+      // 2. Build snapshot for system instruction
       const snapshot = await fetchSessionSnapshot();
       const systemInstruction = buildSystemInstruction(snapshot);
 
+      // 3. Mic
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
@@ -269,171 +266,149 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
 
       playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
 
-      // Direct connection to Gemini Live with the ephemeral token — no proxy.
-      // Ephemeral tokens require the *Constrained* endpoint per @google/genai docs.
-      const ws = new WebSocket(
-        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(
-          ephemeralToken
-        )}`
-      );
+      // 4. Connect via SDK — handles URL/protocol for ephemeral tokens automatically
+      const ai = new GoogleGenAI({
+        apiKey: ephemeralToken,
+        httpOptions: { apiVersion: "v1alpha" },
+      });
 
-      const setupTimeout = setTimeout(() => {
-        if (activeRef.current && ws.readyState !== WebSocket.CLOSED) {
-          ws.close();
-          errorCountRef.current += 1;
-          logEvent("error", { type: "setup_timeout" });
-          setError("Connection timeout. Try again?");
-          setState("error");
-          activeRef.current = false;
-        }
-      }, 15000);
+      logEvent("session_start", { model: MODEL });
 
-      logEvent("session_start", { model: "gemini-3.1-flash-live-preview" });
+      const geminiTools = getGeminiTools();
 
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            setup: {
-              model: "models/gemini-3.1-flash-live-preview",
-              generationConfig: {
-                responseModalities: ["AUDIO"],
-                temperature: 0.3,
-              },
-              systemInstruction: { parts: [{ text: systemInstruction }] },
-              tools: getGeminiTools(),
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-            },
-          })
-        );
-      };
-
-      ws.onmessage = (event) => {
-        if (!activeRef.current) return;
-        try {
-          const data = JSON.parse(event.data);
-
-          if (data.setupComplete) {
-            clearTimeout(setupTimeout);
+      const session = await ai.live.connect({
+        model: MODEL,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          temperature: 0.3,
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          tools: geminiTools as any,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+        },
+        callbacks: {
+          onopen: () => {
             setState("listening");
-            return;
-          }
+          },
+          onmessage: (msg: LiveServerMessage) => {
+            if (!activeRef.current) return;
 
-          if (data.serverContent?.inputTranscription?.text) {
-            // First input chunk of a new turn — wipe previous transcripts
-            if (!isSpeakingRef.current && (userText === "" || lastUserSpeechEndRef.current === 0)) {
-              setAgentText("");
-            }
-            setUserText(data.serverContent.inputTranscription.text);
-            lastUserSpeechEndRef.current = Date.now();
-          }
-
-          if (data.serverContent?.outputTranscription?.text) {
-            setAgentText((p) => p + data.serverContent.outputTranscription.text);
-          }
-
-          // User interrupted the model — clear stale agent text immediately
-          if (data.serverContent?.interrupted) {
-            setAgentText("");
-            setUserText("");
-            audioQueueRef.current = [];
-          }
-
-          if (data.serverContent?.modelTurn?.parts) {
-            const becameSpeaking = !isSpeakingRef.current;
-            setState("speaking");
-            isSpeakingRef.current = true;
-            for (const part of data.serverContent.modelTurn.parts) {
-              if (part.inlineData?.data) {
-                if (becameSpeaking && lastUserSpeechEndRef.current > 0) {
-                  logEvent("first_audio_chunk", {
-                    ms_since_user_end: Date.now() - lastUserSpeechEndRef.current,
-                  });
-                  lastUserSpeechEndRef.current = 0;
-                }
-                audioQueueRef.current.push({ data: part.inlineData.data });
-                processAudioQueue();
+            // Input transcription
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const sc = msg.serverContent as any;
+            if (sc?.inputTranscription?.text) {
+              if (!isSpeakingRef.current && (userText === "" || lastUserSpeechEndRef.current === 0)) {
+                setAgentText("");
               }
-              if (part.text) setAgentText((p) => p + part.text);
+              setUserText(sc.inputTranscription.text);
+              lastUserSpeechEndRef.current = Date.now();
             }
-          }
 
-          // turnComplete = generation done; audio still playing. DO NOT clear
-          // text here — keep it visible until user starts a new turn.
-          if (data.serverContent?.turnComplete) {
-            isSpeakingRef.current = false;
-            setState((s) => (s === "confirm" ? s : "listening"));
-          }
-
-          if (data.toolCall?.functionCalls) {
-            for (const fc of data.toolCall.functionCalls) {
-              handleToolCall(fc, (handoff) => {
-                setPendingMessage(handoff.args.message || "");
-                setPendingMealType(handoff.args.mealType || "Lunch");
-                setPendingMeals(handoff.args.meals || []);
-                setState("confirm");
-
-                cancelAnimationFrame(animFrameRef.current);
-                setBars(new Array(16).fill(0));
-                audioQueueRef.current = [];
-                if (workletNodeRef.current) {
-                  workletNodeRef.current.disconnect();
-                  workletNodeRef.current = null;
-                }
-                if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-                  audioContextRef.current.close().catch(() => {});
-                  audioContextRef.current = null;
-                }
-                if (streamRef.current) {
-                  streamRef.current.getTracks().forEach((t) => t.stop());
-                  streamRef.current = null;
-                }
-                try {
-                  ws.close();
-                } catch {}
-                wsRef.current = null;
-                activeRef.current = false;
-              });
+            // Output transcription
+            if (sc?.outputTranscription?.text) {
+              setAgentText((p) => p + sc.outputTranscription.text);
             }
-          }
-        } catch {}
-      };
 
-      ws.onerror = () => {
-        clearTimeout(setupTimeout);
-        errorCountRef.current += 1;
-        logEvent("error", { type: "websocket_error" });
-        if (activeRef.current) {
-          setError("Connection error. Try again?");
-          setState("error");
-          activeRef.current = false;
-        }
-      };
+            // User interrupted — clear stale text
+            if (sc?.interrupted) {
+              setAgentText("");
+              setUserText("");
+              audioQueueRef.current = [];
+            }
 
-      ws.onclose = (e) => {
-        clearTimeout(setupTimeout);
-        if (e.code === 1008) {
-          errorCountRef.current += 1;
-          logEvent("error", { type: "websocket_1008", reason: e.reason });
-        }
-      };
-      wsRef.current = ws;
+            // Model turn (audio + text parts)
+            if (sc?.modelTurn?.parts) {
+              const becameSpeaking = !isSpeakingRef.current;
+              setState("speaking");
+              isSpeakingRef.current = true;
+              for (const part of sc.modelTurn.parts) {
+                if (part.inlineData?.data) {
+                  if (becameSpeaking && lastUserSpeechEndRef.current > 0) {
+                    logEvent("first_audio_chunk", {
+                      ms_since_user_end: Date.now() - lastUserSpeechEndRef.current,
+                    });
+                    lastUserSpeechEndRef.current = 0;
+                  }
+                  audioQueueRef.current.push({ data: part.inlineData.data });
+                  processAudioQueue();
+                }
+                if (part.text) setAgentText((p) => p + part.text);
+              }
+            }
 
+            // Generation complete (audio may still be playing)
+            if (sc?.turnComplete) {
+              isSpeakingRef.current = false;
+              setState((s) => (s === "confirm" ? s : "listening"));
+            }
+
+            // Tool call
+            if (msg.toolCall?.functionCalls) {
+              for (const fc of msg.toolCall.functionCalls) {
+                handleToolCall(fc, (handoff) => {
+                  setPendingMessage(handoff.args.message || "");
+                  setPendingMealType(handoff.args.mealType || "Lunch");
+                  setPendingMeals(handoff.args.meals || []);
+                  setState("confirm");
+
+                  cancelAnimationFrame(animFrameRef.current);
+                  setBars(new Array(16).fill(0));
+                  audioQueueRef.current = [];
+                  if (workletNodeRef.current) {
+                    workletNodeRef.current.disconnect();
+                    workletNodeRef.current = null;
+                  }
+                  if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+                    audioContextRef.current.close().catch(() => {});
+                    audioContextRef.current = null;
+                  }
+                  if (streamRef.current) {
+                    streamRef.current.getTracks().forEach((t) => t.stop());
+                    streamRef.current = null;
+                  }
+                  try {
+                    sessionRef.current?.close();
+                  } catch {}
+                  sessionRef.current = null;
+                  activeRef.current = false;
+                });
+              }
+            }
+          },
+          onerror: (e: ErrorEvent) => {
+            errorCountRef.current += 1;
+            logEvent("error", { type: "websocket_error", message: e.message });
+            console.error("[Gemini Voice] WS error:", e);
+            if (activeRef.current) {
+              setError(e.message || "Connection error. Try again?");
+              setState("error");
+              activeRef.current = false;
+            }
+          },
+          onclose: (e: CloseEvent) => {
+            if (e.code && e.code !== 1000 && e.code !== 1005) {
+              errorCountRef.current += 1;
+              logEvent("error", { type: `websocket_close_${e.code}`, reason: e.reason });
+              console.warn("[Gemini Voice] WS closed", e.code, e.reason);
+            }
+          },
+        },
+      });
+
+      sessionRef.current = session;
+
+      // 5. Stream mic PCM to the session
       worklet.port.onmessage = (e: MessageEvent) => {
-        if (
-          wsRef.current?.readyState === WebSocket.OPEN &&
-          activeRef.current &&
-          !isSpeakingRef.current
-        ) {
-          const pcm = new Uint8Array(e.data);
-          let binary = "";
-          for (let i = 0; i < pcm.length; i++) binary += String.fromCharCode(pcm[i]);
-          wsRef.current.send(
-            JSON.stringify({
-              realtimeInput: { audio: { data: btoa(binary), mimeType: "audio/pcm;rate=16000" } },
-            })
-          );
-        }
+        if (!sessionRef.current || !activeRef.current || isSpeakingRef.current) return;
+        const pcm = new Uint8Array(e.data);
+        let binary = "";
+        for (let i = 0; i < pcm.length; i++) binary += String.fromCharCode(pcm[i]);
+        try {
+          sessionRef.current.sendRealtimeInput({
+            audio: { data: btoa(binary), mimeType: "audio/pcm;rate=16000" },
+          });
+        } catch {}
       };
     } catch (err) {
       console.error("[Gemini Voice] Setup failed:", err);
@@ -443,7 +418,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
       setState("error");
       activeRef.current = false;
     }
-  }, [processAudioQueue, handleToolCall]);
+  }, [processAudioQueue, handleToolCall, userText]);
 
   useEffect(() => {
     startSession();
@@ -650,11 +625,10 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
             Try again
           </button>
           <button onClick={onSwitchProvider} className="text-xs text-text-subtle underline">
-            Use OpenAI instead
+            Use Gemini instead
           </button>
         </div>
       )}
     </>
   );
 }
-
