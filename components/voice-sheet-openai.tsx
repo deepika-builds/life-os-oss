@@ -279,17 +279,24 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
 
         const t = msg.type as string;
 
-        // User transcript
+        // User STARTED a new turn — wipe previous transcripts and reset
+        if (t === "input_audio_buffer.speech_started") {
+          setUserText("");
+          setAgentText("");
+          setState("listening");
+          sawFirstAudioForTurnRef.current = false;
+          return;
+        }
+
+        // User transcript (final, replaces partial)
         if (t === "conversation.item.input_audio_transcription.completed") {
           const transcript = (msg as { transcript?: string }).transcript ?? "";
           setUserText(transcript);
           lastUserSpeechEndRef.current = Date.now();
-          sawFirstAudioForTurnRef.current = false;
           return;
         }
         if (t === "input_audio_buffer.speech_stopped") {
           lastUserSpeechEndRef.current = Date.now();
-          sawFirstAudioForTurnRef.current = false;
           return;
         }
 
@@ -308,7 +315,6 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
         }
 
         if (t === "response.audio.delta") {
-          // Audio comes via WebRTC track, but use this to flip state if no transcript yet
           if (!sawFirstAudioForTurnRef.current && lastUserSpeechEndRef.current > 0) {
             logEvent("first_audio_chunk", {
               ms_since_user_end: Date.now() - lastUserSpeechEndRef.current,
@@ -319,12 +325,15 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
           return;
         }
 
-        if (t === "response.done" || t === "output_audio_buffer.stopped") {
+        // Audio playback finished — flip to listening but KEEP transcripts visible
+        // until the user starts a new turn (handled above).
+        if (t === "output_audio_buffer.stopped") {
           setState("listening");
-          setTimeout(() => {
-            setUserText("");
-            setAgentText("");
-          }, 2000);
+          return;
+        }
+        // response.done fires when generation completes — audio may still be
+        // playing. Don't clear here; just note it.
+        if (t === "response.done") {
           return;
         }
 

@@ -26,6 +26,35 @@ const MEAL_SHARE: Record<string, number> = {
   Snack: 0.15,
 };
 
+function formatItem(food: FoodItem, targetCal: number) {
+  const cal = Math.round(food.nutrients.calories);
+  return {
+    name: food.name,
+    portion: food.customPortion || `1 serving`,
+    calories: cal,
+    protein_g: Math.round(food.nutrients.protein),
+    carbs_g: Math.round(food.nutrients.carbs),
+    fat_g: Math.round(food.nutrients.fat),
+    cuisine: food.cuisine,
+    coverage_pct: Math.round((cal / targetCal) * 100),
+  };
+}
+
+function formatPair(a: FoodItem, b: FoodItem, targetCal: number) {
+  const cal = Math.round(a.nutrients.calories + b.nutrients.calories);
+  return {
+    items: [
+      { name: a.name, portion: a.customPortion || "1 serving", calories: Math.round(a.nutrients.calories) },
+      { name: b.name, portion: b.customPortion || "1 serving", calories: Math.round(b.nutrients.calories) },
+    ],
+    combined_calories: cal,
+    combined_protein_g: Math.round(a.nutrients.protein + b.nutrients.protein),
+    combined_carbs_g: Math.round(a.nutrients.carbs + b.nutrients.carbs),
+    combined_fat_g: Math.round(a.nutrients.fat + b.nutrients.fat),
+    coverage_pct: Math.round((cal / targetCal) * 100),
+  };
+}
+
 function scoreFood(food: FoodItem, targetCal: number, targetProtein: number, phase: string | null): number {
   const cal = food.nutrients.calories;
   const protein = food.nutrients.protein;
@@ -91,27 +120,47 @@ export async function POST(request: NextRequest) {
     const targetCal = Math.max(150, Math.round(remaining.calories * share));
     const targetProtein = Math.max(10, Math.round(remaining.protein * share));
 
-    // Filter food library to relevant category, score, take top 3
+    // Filter food library to relevant category, score
     const candidates = foods.filter((f) => {
-      // Snack/Beverage matches Snack; otherwise category must match
       if (mealType === "Snack") return f.category === "Snack" || f.category === "Beverage";
       return f.category === mealType;
     });
 
     const ranked = candidates
       .map((f) => ({ food: f, score: scoreFood(f, targetCal, targetProtein, phase) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3);
+      .sort((a, b) => b.score - a.score);
 
-    const suggestions = ranked.map(({ food }) => ({
-      name: food.name,
-      portion: food.customPortion || `1 serving`,
-      calories: Math.round(food.nutrients.calories),
-      protein_g: Math.round(food.nutrients.protein),
-      carbs_g: Math.round(food.nutrients.carbs),
-      fat_g: Math.round(food.nutrients.fat),
-      cuisine: food.cuisine,
-    }));
+    // Single-item suggestions (top 3 by score)
+    const singles = ranked.slice(0, 3).map(({ food }) => formatItem(food, targetCal));
+
+    // Pair combinations — for each top single, find a complement that fills the gap
+    const pairs: ReturnType<typeof formatPair>[] = [];
+    const topForPairs = ranked.slice(0, 5);
+    const seenPairs = new Set<string>();
+    for (const a of topForPairs) {
+      const aGap = targetCal - a.food.nutrients.calories;
+      if (aGap < 80) continue; // already close enough alone
+      // Find best complement to fill the gap
+      const candidatesB = candidates.filter((b) => b.id !== a.food.id);
+      let bestB: { food: FoodItem; combinedCal: number } | null = null;
+      let bestDelta = Infinity;
+      for (const b of candidatesB) {
+        const combined = a.food.nutrients.calories + b.nutrients.calories;
+        const delta = Math.abs(combined - targetCal);
+        if (delta < bestDelta && combined <= targetCal * 1.25) {
+          bestDelta = delta;
+          bestB = { food: b, combinedCal: combined };
+        }
+      }
+      if (bestB && bestDelta < targetCal * 0.2) {
+        const key = [a.food.id, bestB.food.id].sort().join("|");
+        if (!seenPairs.has(key)) {
+          seenPairs.add(key);
+          pairs.push(formatPair(a.food, bestB.food, targetCal));
+        }
+      }
+      if (pairs.length >= 2) break;
+    }
 
     return NextResponse.json({
       meal_type: mealType,
@@ -126,11 +175,12 @@ export async function POST(request: NextRequest) {
       cycle_phase: phase,
       phase_nutrition_note: phaseGuidance?.nutrition ?? null,
       user_notes: notes,
-      suggestions,
-      fallback_message:
-        suggestions.length === 0
-          ? `No matching foods found in library for ${mealType}. Suggest something based on remaining macros and the cycle phase from your own knowledge.`
-          : null,
+      single_options: singles,
+      paired_options: pairs,
+      guidance:
+        singles.length === 0
+          ? `No ${mealType} items in library. Suggest something based on remaining macros and the cycle phase from your own knowledge.`
+          : `Single items typically don't hit the full ${targetCal} cal target — prefer a pair, or recommend a 1.5x portion of a strong single. Don't read these out as a list — pick one to recommend, mention an alternative naturally.`,
     });
   } catch (error) {
     console.error("Suggest meal error:", error);

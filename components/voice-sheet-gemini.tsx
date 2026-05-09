@@ -319,12 +319,23 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
           }
 
           if (data.serverContent?.inputTranscription?.text) {
+            // First input chunk of a new turn — wipe previous transcripts
+            if (!isSpeakingRef.current && (userText === "" || lastUserSpeechEndRef.current === 0)) {
+              setAgentText("");
+            }
             setUserText(data.serverContent.inputTranscription.text);
             lastUserSpeechEndRef.current = Date.now();
           }
 
           if (data.serverContent?.outputTranscription?.text) {
             setAgentText((p) => p + data.serverContent.outputTranscription.text);
+          }
+
+          // User interrupted the model — clear stale agent text immediately
+          if (data.serverContent?.interrupted) {
+            setAgentText("");
+            setUserText("");
+            audioQueueRef.current = [];
           }
 
           if (data.serverContent?.modelTurn?.parts) {
@@ -346,13 +357,11 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
             }
           }
 
+          // turnComplete = generation done; audio still playing. DO NOT clear
+          // text here — keep it visible until user starts a new turn.
           if (data.serverContent?.turnComplete) {
             isSpeakingRef.current = false;
             setState((s) => (s === "confirm" ? s : "listening"));
-            setTimeout(() => {
-              setUserText("");
-              setAgentText("");
-            }, 2000);
           }
 
           if (data.toolCall?.functionCalls) {
