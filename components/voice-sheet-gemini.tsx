@@ -270,8 +270,9 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
       playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
 
       // Direct connection to Gemini Live with the ephemeral token — no proxy.
+      // Ephemeral tokens require the *Constrained* endpoint per @google/genai docs.
       const ws = new WebSocket(
-        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?access_token=${encodeURIComponent(
+        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(
           ephemeralToken
         )}`
       );

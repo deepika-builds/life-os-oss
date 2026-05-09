@@ -106,6 +106,16 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
     dcRef.current.send(JSON.stringify(evt));
   }, []);
 
+  // Mute / unmute the mic track. Called while the agent is speaking to prevent
+  // its voice (echo through speakers) from triggering semantic VAD and cancelling
+  // the response.
+  const setMicEnabled = useCallback((enabled: boolean) => {
+    if (!streamRef.current) return;
+    for (const track of streamRef.current.getAudioTracks()) {
+      track.enabled = enabled;
+    }
+  }, []);
+
   const sendToolOutput = useCallback(
     (callId: string, output: unknown) => {
       sendEvent({
@@ -310,6 +320,7 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
             });
             sawFirstAudioForTurnRef.current = true;
           }
+          setMicEnabled(false);
           setState("speaking");
           return;
         }
@@ -321,13 +332,15 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
             });
             sawFirstAudioForTurnRef.current = true;
           }
+          setMicEnabled(false);
           setState("speaking");
           return;
         }
 
-        // Audio playback finished — flip to listening but KEEP transcripts visible
-        // until the user starts a new turn (handled above).
+        // Audio playback finished — flip to listening, re-enable mic, but KEEP
+        // transcripts visible until the user starts a new turn.
         if (t === "output_audio_buffer.stopped") {
+          setMicEnabled(true);
           setState("listening");
           return;
         }
