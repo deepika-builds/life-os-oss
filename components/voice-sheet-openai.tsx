@@ -269,7 +269,7 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
             turn_detection: { type: "semantic_vad", create_response: true },
             tools: getOpenAITools(),
             tool_choice: "auto",
-            temperature: 0.7,
+            temperature: 0.8,
           },
         });
         setState("listening");

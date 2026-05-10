@@ -280,7 +280,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
         model: MODEL,
         config: {
           responseModalities: [Modality.AUDIO],
-          temperature: 0.3,
+          temperature: 0.85,
           systemInstruction: { parts: [{ text: systemInstruction }] },
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           tools: geminiTools as any,
