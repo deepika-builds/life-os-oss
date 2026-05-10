@@ -56,6 +56,21 @@ function formatPair(a: FoodItem, b: FoodItem, targetCal: number) {
   };
 }
 
+// True if it's currently Friday evening / Sat / Sun in the user's locale
+function isWeekendVibe(): boolean {
+  const d = new Date();
+  return d.getDay() === 0 || d.getDay() === 6 || (d.getDay() === 5 && d.getHours() >= 18);
+}
+
+function frequencyScore(food: FoodItem, weekend: boolean): number {
+  // Weekday: stick to staples (predictable, on-plan)
+  // Weekend: bias toward novelty / Occasional foods
+  if (food.frequency === "Daily Staple") return weekend ? -0.6 : 0.3;
+  if (food.frequency === "Regular") return weekend ? 0.2 : 0.1;
+  if (food.frequency === "Occasional") return weekend ? 0.7 : -0.1;
+  return 0;
+}
+
 function scoreFood(food: FoodItem, targetCal: number, targetProtein: number, phase: string | null): number {
   const cal = food.nutrients.calories;
   const protein = food.nutrients.protein;
@@ -134,8 +149,16 @@ export async function POST(request: NextRequest) {
       return idx === -1 ? 0 : (USER_PREFS.cuisinePreference.length - idx) * 0.4;
     };
 
+    const weekend = isWeekendVibe();
+
     const ranked = candidates
-      .map((f) => ({ food: f, score: scoreFood(f, targetCal, targetProtein, phase) + cuisineRank(f) }))
+      .map((f) => ({
+        food: f,
+        score:
+          scoreFood(f, targetCal, targetProtein, phase) +
+          cuisineRank(f) +
+          frequencyScore(f, weekend),
+      }))
       .sort((a, b) => b.score - a.score);
 
     // Single-item suggestions (top 3 by score)
@@ -183,17 +206,20 @@ export async function POST(request: NextRequest) {
       cycle_phase: phase,
       phase_nutrition_note: phaseGuidance?.nutrition
         ? phaseGuidance.nutrition.replace(
-            /\b(chicken|fish|mutton|lamb|beef|pork|prawn|salmon|tuna)\b/gi,
-            "paneer/tofu/eggs"
+            // Match a run of meat words separated by commas as ONE token, replace once
+            /\b(?:chicken|fish|mutton|lamb|beef|pork|prawn|salmon|tuna)(?:\s*,\s*(?:chicken|fish|mutton|lamb|beef|pork|prawn|salmon|tuna))*\b/gi,
+            "paneer, tofu, eggs"
           )
         : null,
       user_notes: notes,
+      mode: weekend ? "weekend" : "weekday",
       single_options: singles,
       paired_options: pairs,
-      guidance:
-        singles.length === 0
-          ? `No ${mealType} items in library. Suggest something based on remaining macros and the cycle phase from your own knowledge.`
-          : `Single items typically don't hit the full ${targetCal} cal target — prefer a pair, or recommend a 1.5x portion of a strong single. Don't read these out as a list — pick one to recommend, mention an alternative naturally.`,
+      guidance: weekend
+        ? `WEEKEND mode — bias the recommendation toward fun / novelty / something she hasn't had this week. Skip daily staples (chapati, plain rice, dal) unless she asks. Suggest ONE main + a small treat on the side ("...and grab a kulfi or something, it's Saturday"). Don't moralise about the indulgence.`
+        : singles.length === 0
+        ? `No ${mealType} items in library. Suggest something based on remaining macros and the cycle phase from your own knowledge.`
+        : `WEEKDAY mode — predictable on-plan recommendation. Single items typically don't hit the full ${targetCal} cal target — prefer a pair, or recommend a 1.5x portion of a strong single. Don't read these out as a list — pick one to recommend, mention an alternative naturally.`,
     });
   } catch (error) {
     console.error("Suggest meal error:", error);
