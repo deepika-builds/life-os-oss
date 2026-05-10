@@ -312,10 +312,24 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
           return;
         }
 
-        // Agent transcript (delta)
-        if (t === "response.audio_transcript.delta") {
-          const delta = (msg as { delta?: string }).delta ?? "";
-          setAgentText((p) => p + delta);
+        // RESPONSE STARTED — mute mic immediately so the model doesn't hear
+        // its own voice through the speakers and trigger VAD on itself.
+        // gpt-realtime-2 uses response.created; older models used the first
+        // delta event. Cover both.
+        if (
+          t === "response.created" ||
+          t === "response.output_audio.delta" ||
+          t === "response.audio.delta" ||
+          t === "response.output_audio_transcript.delta" ||
+          t === "response.audio_transcript.delta"
+        ) {
+          if (
+            t === "response.audio_transcript.delta" ||
+            t === "response.output_audio_transcript.delta"
+          ) {
+            const delta = (msg as { delta?: string }).delta ?? "";
+            setAgentText((p) => p + delta);
+          }
           if (!sawFirstAudioForTurnRef.current && lastUserSpeechEndRef.current > 0) {
             logEvent("first_audio_chunk", {
               ms_since_user_end: Date.now() - lastUserSpeechEndRef.current,
@@ -327,28 +341,16 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
           return;
         }
 
-        if (t === "response.audio.delta") {
-          if (!sawFirstAudioForTurnRef.current && lastUserSpeechEndRef.current > 0) {
-            logEvent("first_audio_chunk", {
-              ms_since_user_end: Date.now() - lastUserSpeechEndRef.current,
-            });
-            sawFirstAudioForTurnRef.current = true;
-          }
-          setMicEnabled(false);
-          setState("speaking");
-          return;
-        }
-
-        // Audio playback finished — flip to listening, re-enable mic, but KEEP
-        // transcripts visible until the user starts a new turn.
-        if (t === "output_audio_buffer.stopped") {
+        // RESPONSE FINISHED — unmute mic, but KEEP transcripts visible until
+        // the user starts a new turn. Cover all known terminal event names.
+        if (
+          t === "output_audio_buffer.stopped" ||
+          t === "response.output_audio.done" ||
+          t === "response.audio.done" ||
+          t === "response.done"
+        ) {
           setMicEnabled(true);
           setState("listening");
-          return;
-        }
-        // response.done fires when generation completes — audio may still be
-        // playing. Don't clear here; just note it.
-        if (t === "response.done") {
           return;
         }
 
