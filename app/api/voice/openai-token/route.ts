@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 
-// Mints an ephemeral client_secret for OpenAI Realtime API.
+// Mints an ephemeral client_secret for OpenAI Realtime API (GA, May 2026).
 // Browser uses this to open a WebRTC peer connection directly to OpenAI
 // without ever seeing the long-lived OPENAI_API_KEY.
+//
+// Endpoint: POST /v1/realtime/client_secrets (GA path; older /v1/realtime/sessions
+// only works for the legacy gpt-realtime model).
 
-// gpt-realtime is the proven-stable GA model on /v1/realtime/sessions.
-// gpt-realtime-2 (May 2026) requires the newer /v1/realtime/client_secrets path —
-// switch when ready.
-const REALTIME_MODEL = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime";
-const VOICE = process.env.OPENAI_REALTIME_VOICE || "cedar";
+const REALTIME_MODEL = process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-2";
+const VOICE = process.env.OPENAI_REALTIME_VOICE || "marin";
 
 export async function POST() {
   const apiKey = process.env.OPENAI_API_KEY;
@@ -20,15 +20,20 @@ export async function POST() {
   }
 
   try {
-    const res = await fetch("https://api.openai.com/v1/realtime/sessions", {
+    const res = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: REALTIME_MODEL,
-        voice: VOICE,
+        session: {
+          type: "realtime",
+          model: REALTIME_MODEL,
+          audio: {
+            output: { voice: VOICE },
+          },
+        },
       }),
     });
 
@@ -36,15 +41,20 @@ export async function POST() {
       const text = await res.text();
       console.error("OpenAI session mint failed:", res.status, text);
       return NextResponse.json(
-        { error: `OpenAI returned ${res.status}: ${text.slice(0, 200)}` },
+        { error: `OpenAI returned ${res.status}: ${text.slice(0, 300)}` },
         { status: 502 }
       );
     }
 
     const data = await res.json();
+    // GA shape: { value, expires_at, session: {...} }
+    // Legacy shape: { client_secret: { value, expires_at } }
+    const clientSecret = data.value ?? data.client_secret?.value ?? data.client_secret;
+    const expiresAt = data.expires_at ?? data.client_secret?.expires_at ?? null;
+
     return NextResponse.json({
-      clientSecret: data.client_secret?.value ?? data.client_secret,
-      expiresAt: data.client_secret?.expires_at ?? null,
+      clientSecret,
+      expiresAt,
       model: REALTIME_MODEL,
       voice: VOICE,
     });

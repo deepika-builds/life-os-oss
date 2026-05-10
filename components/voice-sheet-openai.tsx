@@ -256,20 +256,22 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
 
       dc.onopen = () => {
         logEvent("session_start", { model });
-        // Send session.update with instructions + tools
+        // GA gpt-realtime-2 nests audio config under `audio` and uses
+        // semantic_vad under audio.input.turn_detection. Voice is already
+        // locked in at the ephemeral token mint so we don't restate it here.
         sendEvent({
           type: "session.update",
           session: {
+            type: "realtime",
             instructions: systemInstruction,
-            modalities: ["text", "audio"],
-            voice: "cedar",
-            input_audio_format: "pcm16",
-            output_audio_format: "pcm16",
-            input_audio_transcription: { model: "whisper-1" },
-            turn_detection: { type: "semantic_vad", create_response: true },
+            audio: {
+              input: {
+                transcription: { model: "whisper-1" },
+                turn_detection: { type: "semantic_vad", create_response: true },
+              },
+            },
             tools: getOpenAITools(),
             tool_choice: "auto",
-            temperature: 0.8,
           },
         });
         setState("listening");
@@ -419,7 +421,9 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const sdpRes = await fetch(`https://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`, {
+      // GA path is /v1/realtime/calls. The model is locked in via the ephemeral
+      // token (server-side at mint time), so it doesn't need to be in the URL.
+      const sdpRes = await fetch(`https://api.openai.com/v1/realtime/calls?model=${encodeURIComponent(model)}`, {
         method: "POST",
         body: offer.sdp,
         headers: {
