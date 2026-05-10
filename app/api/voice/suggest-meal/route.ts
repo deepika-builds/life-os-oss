@@ -3,6 +3,7 @@ import { getTodayNutrition, getHealthProfile, getFoodLibrary } from "@/lib/notio
 import { getCycleEntries, calculateCycleStatus, getPhaseGuidance } from "@/lib/cycle";
 import { dailyTotals, remainingNutrients } from "@/lib/nutrition";
 import type { NutrientValues, FoodItem } from "@/lib/types";
+import { USER_PREFS, isFoodAllowed } from "@/lib/voice-context/user-preferences";
 
 interface SuggestMealRequest {
   mealType: "Breakfast" | "Lunch" | "Dinner" | "Snack";
@@ -120,14 +121,21 @@ export async function POST(request: NextRequest) {
     const targetCal = Math.max(150, Math.round(remaining.calories * share));
     const targetProtein = Math.max(10, Math.round(remaining.protein * share));
 
-    // Filter food library to relevant category, score
+    // Filter food library to relevant category + dietary preferences
     const candidates = foods.filter((f) => {
+      if (!isFoodAllowed(f.name)) return false;
       if (mealType === "Snack") return f.category === "Snack" || f.category === "Beverage";
       return f.category === mealType;
     });
 
+    // Soft cuisine preference boost
+    const cuisineRank = (food: FoodItem): number => {
+      const idx = USER_PREFS.cuisinePreference.indexOf(food.cuisine);
+      return idx === -1 ? 0 : (USER_PREFS.cuisinePreference.length - idx) * 0.4;
+    };
+
     const ranked = candidates
-      .map((f) => ({ food: f, score: scoreFood(f, targetCal, targetProtein, phase) }))
+      .map((f) => ({ food: f, score: scoreFood(f, targetCal, targetProtein, phase) + cuisineRank(f) }))
       .sort((a, b) => b.score - a.score);
 
     // Single-item suggestions (top 3 by score)
@@ -173,7 +181,12 @@ export async function POST(request: NextRequest) {
         fiber_g: Math.round(remaining.fiber),
       },
       cycle_phase: phase,
-      phase_nutrition_note: phaseGuidance?.nutrition ?? null,
+      phase_nutrition_note: phaseGuidance?.nutrition
+        ? phaseGuidance.nutrition.replace(
+            /\b(chicken|fish|mutton|lamb|beef|pork|prawn|salmon|tuna)\b/gi,
+            "paneer/tofu/eggs"
+          )
+        : null,
       user_notes: notes,
       single_options: singles,
       paired_options: pairs,
