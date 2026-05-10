@@ -49,6 +49,28 @@ export const TOOLS: ToolSchema[] = [
     },
   },
   {
+    name: "get_recent_meals",
+    description:
+      "Get meals logged in the last N days (default 3, max 7), grouped by date. Use to reference what she ate yesterday or earlier this week — e.g. avoid suggesting the same dinner two nights running, or remind her she had a heavy breakfast.",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "number", description: "How many recent days, 1-7. Default 3." },
+      },
+    },
+  },
+  {
+    name: "get_my_food_patterns",
+    description:
+      "Get the user's actual food preferences derived from her past 14 days of meal logs — top frequent foods, average daily calories/protein. Call this when suggesting meals so suggestions match what she actually eats, not just what's in the food library. Better signal than the library for personalisation.",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "number", description: "Window in days, 7-30. Default 14." },
+      },
+    },
+  },
+  {
     name: "suggest_meal_options",
     description:
       "Get 2-3 meal ideas matching the user's remaining macros and current cycle phase. Use this when the user asks 'what should I eat?' for a specific meal.",

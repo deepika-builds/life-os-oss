@@ -252,6 +252,54 @@ export async function getTodayNutrition(
   return logs;
 }
 
+// ── Range Query (last N days) ─────────────────────────────
+export async function getNutritionRange(
+  startDate: string,
+  endDate: string
+): Promise<DailyNutritionLog[]> {
+  const cacheKey = `nutrition-range:${startDate}:${endDate}`;
+  const cached = cacheGet<DailyNutritionLog[]>(cacheKey);
+  if (cached) return cached;
+
+  const response = await notion.databases.query({
+    database_id: DB.dailyNutritionLog,
+    filter: {
+      and: [
+        { property: "Date", date: { on_or_after: startDate } },
+        { property: "Date", date: { on_or_before: endDate } },
+      ],
+    },
+    sorts: [{ property: "Date", direction: "descending" }],
+    page_size: 100,
+  });
+
+  const logs: DailyNutritionLog[] = [];
+  for (const page of response.results) {
+    if (!("properties" in page)) continue;
+    const p = page.properties;
+    const dateProp = p["Date"];
+    const date =
+      dateProp && "date" in dateProp && dateProp.date && "start" in dateProp.date
+        ? (dateProp.date.start as string)
+        : startDate;
+    logs.push({
+      id: page.id,
+      date,
+      name: getText(p, "Name") || undefined,
+      mealType: getSelect(p, "Meal Type") as DailyNutritionLog["mealType"],
+      inputMethod: getSelect(p, "Input Method") as DailyNutritionLog["inputMethod"],
+      nutrients: nutrientsFromProps(p),
+      hungerLevel: (getNumber(p, "Hunger Level") || undefined) as
+        | 1 | 2 | 3 | 4 | 5
+        | undefined,
+      notes: getText(p, "Notes") || undefined,
+    });
+  }
+
+  cacheSet(cacheKey, logs, 60_000);
+  return logs;
+}
+
 // ── Health Profile ────────────────────────────────────────
 export async function getHealthProfile(): Promise<HealthProfile | null> {
   const cached = cacheGet<HealthProfile>("health-profile");

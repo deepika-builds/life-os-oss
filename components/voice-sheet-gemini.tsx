@@ -24,7 +24,7 @@ interface VoiceSheetGeminiProps {
 
 type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "processing" | "error" | "success";
 
-const MODEL = "gemini-live-2.5-flash-preview";
+const MODEL = "gemini-3.1-flash-live-preview";
 
 function logEvent(event: string, payload?: unknown) {
   fetch("/api/voice/eval-log", {

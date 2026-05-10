@@ -126,6 +126,16 @@ async function suggestMealOptions(args: { meal_type: string; notes?: string }): 
   })) as ToolResult;
 }
 
+async function getRecentMeals(args: { days?: number }): Promise<ToolResult> {
+  const days = Math.min(7, Math.max(1, args.days ?? 3));
+  return (await getJSON(`/api/voice/recent-meals?days=${days}`)) as ToolResult;
+}
+
+async function getMyFoodPatterns(args: { days?: number }): Promise<ToolResult> {
+  const days = Math.min(30, Math.max(7, args.days ?? 14));
+  return (await getJSON(`/api/voice/food-patterns?days=${days}`)) as ToolResult;
+}
+
 interface LogMealArgs {
   message: string;
   mealType: "Breakfast" | "Lunch" | "Dinner" | "Snack";
@@ -165,6 +175,10 @@ export async function executeTool(
       return await getStepsToday();
     case "suggest_meal_options":
       return await suggestMealOptions(args as { meal_type: string; notes?: string });
+    case "get_recent_meals":
+      return await getRecentMeals(args as { days?: number });
+    case "get_my_food_patterns":
+      return await getMyFoodPatterns(args as { days?: number });
     case "log_meal":
       return { __handoff: "log_meal", args: args as unknown as LogMealArgs };
     default:
