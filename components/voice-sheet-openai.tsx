@@ -61,6 +61,8 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
   const toolCallCountRef = useRef(0);
   const errorCountRef = useRef(0);
   const sawFirstAudioForTurnRef = useRef(false);
+  const lastResponseEndedAtRef = useRef<number>(0);
+  const unmuteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopAll = useCallback(() => {
     if (sessionStartRef.current > 0) {
@@ -72,6 +74,10 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
       sessionStartRef.current = 0;
     }
     activeRef.current = false;
+    if (unmuteTimerRef.current) {
+      clearTimeout(unmuteTimerRef.current);
+      unmuteTimerRef.current = null;
+    }
     cancelAnimationFrame(animFrameRef.current);
     setBars(new Array(16).fill(0));
     if (dcRef.current) {
@@ -115,6 +121,19 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
       track.enabled = enabled;
     }
   }, []);
+
+  // Unmute the mic with a delay so speaker tail-off doesn't bounce back into
+  // the mic and immediately trigger VAD on the model's own residual audio.
+  const unmuteAfterDelay = useCallback(
+    (ms: number) => {
+      if (unmuteTimerRef.current) clearTimeout(unmuteTimerRef.current);
+      unmuteTimerRef.current = setTimeout(() => {
+        setMicEnabled(true);
+        unmuteTimerRef.current = null;
+      }, ms);
+    },
+    [setMicEnabled]
+  );
 
   const sendToolOutput = useCallback(
     (callId: string, output: unknown) => {
@@ -291,8 +310,15 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
 
         const t = msg.type as string;
 
-        // User STARTED a new turn — wipe previous transcripts and reset
+        // User STARTED a new turn — wipe previous transcripts and reset.
+        // BUT: if this fires within 1s of the agent finishing, it's almost
+        // certainly the speaker tail-off bouncing back. Ignore it.
         if (t === "input_audio_buffer.speech_started") {
+          const sinceResponseEnd = Date.now() - lastResponseEndedAtRef.current;
+          if (lastResponseEndedAtRef.current > 0 && sinceResponseEnd < 1200) {
+            logEvent("echo_suppressed", { ms_since_response: sinceResponseEnd });
+            return;
+          }
           setUserText("");
           setAgentText("");
           setState("listening");
@@ -323,6 +349,11 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
           t === "response.output_audio_transcript.delta" ||
           t === "response.audio_transcript.delta"
         ) {
+          // Cancel any pending unmute (a new response started before previous tail ended)
+          if (unmuteTimerRef.current) {
+            clearTimeout(unmuteTimerRef.current);
+            unmuteTimerRef.current = null;
+          }
           if (
             t === "response.audio_transcript.delta" ||
             t === "response.output_audio_transcript.delta"
@@ -341,16 +372,21 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
           return;
         }
 
-        // RESPONSE FINISHED — unmute mic, but KEEP transcripts visible until
-        // the user starts a new turn. Cover all known terminal event names.
+        // RESPONSE FINISHED — unmute mic AFTER a short delay so the tail of
+        // the agent's audio finishes playing through speakers before we open
+        // the mic again. Otherwise the speaker tail bounces back, VAD fires,
+        // we cancel the next response. Track the response-end timestamp so
+        // we can also suppress speech_started events that fire during this
+        // window.
         if (
           t === "output_audio_buffer.stopped" ||
           t === "response.output_audio.done" ||
           t === "response.audio.done" ||
           t === "response.done"
         ) {
-          setMicEnabled(true);
+          lastResponseEndedAtRef.current = Date.now();
           setState("listening");
+          unmuteAfterDelay(700);
           return;
         }
 
