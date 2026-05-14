@@ -35,31 +35,23 @@ export async function POST(request: NextRequest) {
       vo2Max: Number(body.vo2Max) || 0,
     });
 
-    return NextResponse.json({ id, synced: true, date });
+    return NextResponse.json({ id, synced: true, date, received: body });
   } catch (error) {
     console.error("Apple Health sync error:", error);
     return NextResponse.json({ error: "Failed to sync" }, { status: 500 });
   }
 }
 
-// Also support GET for easy testing — just syncs an empty entry for today
-export async function GET() {
-  try {
-    const date = new Date().toISOString().split("T")[0];
-    const id = await createOrUpdateFitness({
-      date,
-      steps: 0,
-      activeCalories: 0,
-      restingCalories: 0,
-      workouts: [],
-      moveRingPercent: 0,
-      exerciseRingPercent: 0,
-      standRingPercent: 0,
-      vo2Max: 0,
-    });
-    return NextResponse.json({ id, synced: true, date });
-  } catch (error) {
-    console.error("Apple Health sync error:", error);
-    return NextResponse.json({ error: "Failed to sync" }, { status: 500 });
-  }
+// GET for testing — shows auth debug info
+export async function GET(request: NextRequest) {
+  const auth = request.headers.get("authorization");
+  const expected = process.env.API_SECRET;
+  return NextResponse.json({
+    hasAuth: !!auth,
+    authPrefix: auth?.substring(0, 10) + "...",
+    secretConfigured: !!expected && expected !== "placeholder",
+    secretPrefix: expected?.substring(0, 6) + "...",
+    match: auth === `Bearer ${expected}`,
+  });
 }
+

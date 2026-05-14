@@ -6,7 +6,10 @@
     "dev": "node server/gemini-proxy.js & next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "TZ=UTC vitest run",
+    "test:watch": "TZ=UTC vitest",
+    "test:coverage": "TZ=UTC vitest run --coverage"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.79.0",
@@ -14,6 +17,7 @@
     "@google/genai": "^1.46.0",
     "@notionhq/client": "^2.3.0",
     "framer-motion": "^12.38.0",
+    "mem0ai": "^2.4.5",
     "next": "16.1.7",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -23,13 +27,16 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^3.2.4",
     "autoprefixer": "^10.4.27",
     "dotenv": "^17.3.1",
     "eslint": "^9",
     "eslint-config-next": "16.1.7",
+    "jsdom": "^26.1.0",
     "postcss": "^8.5.8",
     "tailwindcss": "^3.4.19",
     "tsx": "^4.21.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.4"
   }
 }

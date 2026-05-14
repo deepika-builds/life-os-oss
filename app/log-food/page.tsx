@@ -127,7 +127,8 @@ export default function LogFoodPage() {
     if (!itemsToLog) return;
     setIsLogging(true);
     try {
-      const today = new Date().toISOString().split("T")[0];
+      const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const today = urlParams?.get("date") ?? new Date().toISOString().split("T")[0];
       const res = await fetch("/api/nutrition/log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

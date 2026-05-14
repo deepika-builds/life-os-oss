@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, lazy, Suspense } from "react";
+import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { NavBar } from "@/components/layout/nav-bar";
 import { PinLock } from "@/components/pin-lock";
@@ -11,6 +11,7 @@ const VoiceSheet = lazy(() =>
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
   const router = useRouter();
 
   const handleMealLogged = useCallback(() => {
@@ -18,6 +19,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     // Also dispatch a custom event so the home page can refetch
     window.dispatchEvent(new Event("meal-logged"));
   }, [router]);
+
+  useEffect(() => {
+    const handler = (e: Event) => setSelectedDate((e as CustomEvent<string>).detail);
+    window.addEventListener("date-changed", handler);
+    return () => window.removeEventListener("date-changed", handler);
+  }, []);
 
   return (
     <PinLock>
@@ -29,6 +36,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             open={voiceOpen}
             onClose={() => setVoiceOpen(false)}
             onMealLogged={handleMealLogged}
+            selectedDate={selectedDate}
           />
         </Suspense>
       )}

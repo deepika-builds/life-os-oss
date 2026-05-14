@@ -19,6 +19,7 @@ interface VoiceSheetOpenAIProps {
   onClose: () => void;
   onMealLogged?: () => void;
   onSwitchProvider: () => void;
+  selectedDate?: string;
 }
 
 type SheetState =
@@ -38,7 +39,7 @@ function logEvent(event: string, payload?: unknown) {
   }).catch(() => {});
 }
 
-export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: VoiceSheetOpenAIProps) {
+export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, selectedDate }: VoiceSheetOpenAIProps) {
   const [state, setState] = useState<SheetState>("connecting");
   const [userText, setUserText] = useState("");
   const [agentText, setAgentText] = useState("");
@@ -504,7 +505,7 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider }: Vo
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          date: new Date().toISOString().split("T")[0],
+          date: selectedDate ?? new Date().toISOString().split("T")[0],
           mealType: pendingMealType,
           inputMethod: "Voice",
           items: pendingMeals.map((m) => ({

@@ -96,6 +96,7 @@ export default function Home() {
 
   const handleDateChange = (date: string) => {
     setSelectedDate(date);
+    window.dispatchEvent(new CustomEvent("date-changed", { detail: date }));
   };
 
   const toggleMealExpand = (mealId: string) => {
@@ -528,7 +529,7 @@ export default function Home() {
 
       </motion.div>
 
-      <ActionFab />
+      <ActionFab selectedDate={selectedDate} />
     </main>
   );
 }

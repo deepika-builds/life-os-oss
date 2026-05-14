@@ -17,6 +17,7 @@ interface VoiceSheetProps {
   open: boolean;
   onClose: () => void;
   onMealLogged?: () => void;
+  selectedDate?: string;
 }
 
 const STORAGE_KEY = "voiceProvider";
@@ -28,7 +29,7 @@ function readLastUsed(): Provider | null {
   return null;
 }
 
-export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
+export function VoiceSheet({ open, onClose, onMealLogged, selectedDate }: VoiceSheetProps) {
   const [provider, setProvider] = useState<Provider | null>(null);
   const [lastUsed, setLastUsed] = useState<Provider | null>(() => readLastUsed());
   const [prevOpen, setPrevOpen] = useState(open);
@@ -87,6 +88,7 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
                     onClose={onClose}
                     onMealLogged={onMealLogged}
                     onSwitchProvider={switchProvider}
+                    selectedDate={selectedDate}
                   />
                 </Suspense>
               )}
@@ -102,6 +104,7 @@ export function VoiceSheet({ open, onClose, onMealLogged }: VoiceSheetProps) {
                     onClose={onClose}
                     onMealLogged={onMealLogged}
                     onSwitchProvider={switchProvider}
+                    selectedDate={selectedDate}
                   />
                 </Suspense>
               )}

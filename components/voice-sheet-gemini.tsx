@@ -20,6 +20,7 @@ interface VoiceSheetGeminiProps {
   onClose: () => void;
   onMealLogged?: () => void;
   onSwitchProvider: () => void;
+  selectedDate?: string;
 }
 
 type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "processing" | "error" | "success";
@@ -34,7 +35,7 @@ function logEvent(event: string, payload?: unknown) {
   }).catch(() => {});
 }
 
-export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: VoiceSheetGeminiProps) {
+export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider, selectedDate }: VoiceSheetGeminiProps) {
   const [state, setState] = useState<SheetState>("connecting");
   const [userText, setUserText] = useState("");
   const [agentText, setAgentText] = useState("");
@@ -439,7 +440,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider }: Vo
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          date: new Date().toISOString().split("T")[0],
+          date: selectedDate ?? new Date().toISOString().split("T")[0],
           mealType: pendingMealType,
           inputMethod: "Voice",
           items: pendingMeals.map((m) => ({

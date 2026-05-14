@@ -38,13 +38,19 @@ const FAB_OPTIONS = [
   },
 ];
 
-export function ActionFab() {
+interface ActionFabProps {
+  selectedDate?: string;
+}
+
+export function ActionFab({ selectedDate }: ActionFabProps) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
 
   const handleOption = (tab: string) => {
     setOpen(false);
-    router.push(`/log-food?tab=${tab}`);
+    const params = new URLSearchParams({ tab });
+    if (selectedDate) params.set("date", selectedDate);
+    router.push(`/log-food?${params.toString()}`);
   };
 
   return (
