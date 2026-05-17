@@ -42,16 +42,3 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// GET for testing — shows auth debug info
-export async function GET(request: NextRequest) {
-  const auth = request.headers.get("authorization");
-  const expected = process.env.API_SECRET;
-  return NextResponse.json({
-    hasAuth: !!auth,
-    authPrefix: auth?.substring(0, 10) + "...",
-    secretConfigured: !!expected && expected !== "placeholder",
-    secretPrefix: expected?.substring(0, 6) + "...",
-    match: auth === `Bearer ${expected}`,
-  });
-}
-

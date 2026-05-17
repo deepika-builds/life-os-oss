@@ -25,7 +25,12 @@ export function middleware(request: NextRequest) {
   // External requests (iOS Shortcut, CLI) must use Bearer token
   const authHeader = request.headers.get("authorization");
   const expectedToken = process.env.API_SECRET;
-  if (!expectedToken || expectedToken === "placeholder") return NextResponse.next(); // No secret configured = open
+  if (!expectedToken || expectedToken === "placeholder") {
+    return NextResponse.json(
+      { error: "Server misconfigured: API_SECRET not set" },
+      { status: 503 }
+    );
+  }
   if (authHeader !== `Bearer ${expectedToken}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

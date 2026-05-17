@@ -3,7 +3,6 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { NavBar } from "@/components/layout/nav-bar";
-import { PinLock } from "@/components/pin-lock";
 
 const VoiceSheet = lazy(() =>
   import("@/components/voice-sheet").then((m) => ({ default: m.VoiceSheet }))
@@ -27,7 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <PinLock>
+    <>
       {children}
       <NavBar onMicTap={() => setVoiceOpen(true)} />
       {voiceOpen && (
@@ -40,6 +39,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
         </Suspense>
       )}
-    </PinLock>
+    </>
   );
 }
