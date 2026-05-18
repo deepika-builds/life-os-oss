@@ -7,11 +7,12 @@ import {
   calculateStreaks,
   getJournalPrompt,
 } from "@/lib/wellness";
+import { localDateString } from "@/lib/date";
 
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const date = searchParams.get("date") ?? new Date().toISOString().split("T")[0];
+    const date = searchParams.get("date") ?? localDateString();
 
     const [entry, recentEntries] = await Promise.all([
       getWellnessEntry(date),
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const date = body.date ?? new Date().toISOString().split("T")[0];
+    const date = body.date ?? localDateString();
 
     // Check if entry exists for today
     const existing = await getWellnessEntry(date);

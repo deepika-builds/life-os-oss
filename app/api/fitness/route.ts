@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTodayFitness, getWeekFitness, createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
+import { localDateString } from "@/lib/date";
 
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const date = searchParams.get("date") ?? new Date().toISOString().split("T")[0];
+    const date = searchParams.get("date") ?? localDateString();
 
     // Calculate 7 days ago for week data
     const weekStart = new Date(date);
     weekStart.setDate(weekStart.getDate() - 6);
-    const weekStartDate = weekStart.toISOString().split("T")[0];
+    const weekStartDate = localDateString(weekStart);
 
     const [today, week] = await Promise.all([
       getTodayFitness(date),
@@ -27,7 +28,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const date = body.date ?? new Date().toISOString().split("T")[0];
+    const date = body.date ?? localDateString();
 
     const id = await createOrUpdateFitness({
       date,

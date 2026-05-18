@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { localDateString } from "@/lib/date";
 import { getTodayNutrition, getHealthProfile, getFoodLibrary } from "@/lib/notion";
 import { getCycleEntries, calculateCycleStatus, getPhaseGuidance } from "@/lib/cycle";
 import { dailyTotals, remainingNutrients } from "@/lib/nutrition";
@@ -108,7 +109,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as SuggestMealRequest;
     const mealType = body.mealType;
     const notes = body.notes ?? "";
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
 
     const [meals, profile, foods, cycleEntries] = await Promise.all([
       getTodayNutrition(today),

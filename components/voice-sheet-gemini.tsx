@@ -5,6 +5,7 @@ import { GoogleGenAI, Modality, type Session, type LiveServerMessage } from "@go
 import { getGeminiTools } from "@/lib/voice-context/gemini-adapter";
 import { fetchSessionSnapshot, buildSystemInstruction } from "@/lib/voice-context/session-context";
 import { executeTool, isLogMealHandoff, type LogMealHandoff } from "@/lib/voice-context/tool-functions";
+import { localDateString } from "@/lib/date";
 
 interface ParsedMeal {
   name: string;
@@ -440,7 +441,7 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider, sele
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          date: selectedDate ?? new Date().toISOString().split("T")[0],
+          date: selectedDate ?? localDateString(),
           mealType: pendingMealType,
           inputMethod: "Voice",
           items: pendingMeals.map((m) => ({

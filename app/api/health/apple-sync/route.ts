@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
+import { localDateString } from "@/lib/date";
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,7 +14,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Auto-fill date if missing — always use today
-    const date = body.date || new Date().toISOString().split("T")[0];
+    const date = body.date || localDateString();
 
     const id = await createOrUpdateFitness({
       date,

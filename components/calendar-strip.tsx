@@ -1,12 +1,13 @@
 "use client";
 
 import { useRef, useEffect } from "react";
+import { localDateString } from "@/lib/date";
 
 const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function toDateStr(date: Date): string {
-  return date.toISOString().split("T")[0];
+  return localDateString(date);
 }
 
 function getGreeting(): string {

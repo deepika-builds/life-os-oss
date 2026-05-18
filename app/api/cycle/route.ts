@@ -6,6 +6,7 @@ import {
   createCycleEntry,
   updateCycleEntry,
 } from "@/lib/cycle";
+import { localDateString } from "@/lib/date";
 
 export async function GET() {
   try {
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
 
     if (action === "period_started") {
       const entries = await getCycleEntries(2);
-      const today = new Date().toISOString().split("T")[0];
+      const today = localDateString();
 
       // Calculate cycle length for previous cycle
       let cycleNumber = 1;
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest) {
       }
 
       const current = entries[0];
-      const today = new Date().toISOString().split("T")[0];
+      const today = localDateString();
       const startDate = new Date(current.periodStart);
       const endDate = new Date(today);
       const periodLength = Math.floor(

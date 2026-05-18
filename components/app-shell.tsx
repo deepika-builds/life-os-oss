@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import { NavBar } from "@/components/layout/nav-bar";
+import { localDateString } from "@/lib/date";
 
 const VoiceSheet = lazy(() =>
   import("@/components/voice-sheet").then((m) => ({ default: m.VoiceSheet }))
@@ -10,7 +11,7 @@ const VoiceSheet = lazy(() =>
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [selectedDate, setSelectedDate] = useState(() => localDateString());
   const router = useRouter();
 
   const handleMealLogged = useCallback(() => {

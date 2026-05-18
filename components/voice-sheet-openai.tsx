@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { getOpenAITools } from "@/lib/voice-context/openai-adapter";
 import { fetchSessionSnapshot, buildSystemInstruction } from "@/lib/voice-context/session-context";
 import { executeTool, isLogMealHandoff, type LogMealHandoff } from "@/lib/voice-context/tool-functions";
+import { localDateString } from "@/lib/date";
 
 interface ParsedMeal {
   name: string;
@@ -505,7 +506,7 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, sele
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          date: selectedDate ?? new Date().toISOString().split("T")[0],
+          date: selectedDate ?? localDateString(),
           mealType: pendingMealType,
           inputMethod: "Voice",
           items: pendingMeals.map((m) => ({

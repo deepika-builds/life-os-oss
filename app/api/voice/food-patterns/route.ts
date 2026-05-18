@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNutritionRange } from "@/lib/notion";
+import { localDateString } from "@/lib/date";
 
 // Reads the last N days of meals and surfaces patterns the agent can use to
 // match the user's actual preferences (vs library options the agent invents).
@@ -7,10 +8,10 @@ export async function GET(request: NextRequest) {
   try {
     const days = Math.min(30, Math.max(7, Number(request.nextUrl.searchParams.get("days") ?? "14")));
     const today = new Date();
-    const end = today.toISOString().split("T")[0];
+    const end = localDateString(today);
     const startDate = new Date(today);
     startDate.setDate(today.getDate() - (days - 1));
-    const start = startDate.toISOString().split("T")[0];
+    const start = localDateString(startDate);
 
     const meals = await getNutritionRange(start, end);
     if (meals.length === 0) {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTodayNutrition, getHealthProfile } from "@/lib/notion";
 import { dailyTotals, remainingNutrients } from "@/lib/nutrition";
 import type { NutrientValues, DailyTotals } from "@/lib/types";
+import { localDateString } from "@/lib/date";
 
 function defaultTargets(): NutrientValues {
   return {
@@ -15,7 +16,7 @@ function defaultTargets(): NutrientValues {
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const date = searchParams.get("date") ?? new Date().toISOString().split("T")[0];
+    const date = searchParams.get("date") ?? localDateString();
     const [meals, profile] = await Promise.all([
       getTodayNutrition(date), getHealthProfile(),
     ]);

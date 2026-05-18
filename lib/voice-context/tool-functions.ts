@@ -4,12 +4,14 @@
 //
 // Both Gemini Live and OpenAI Realtime adapters call executeTool().
 
+import { localDateString } from "@/lib/date";
+
 export interface ToolResult {
   // Always JSON-serializable. Pass through to model verbatim.
   [k: string]: unknown;
 }
 
-const today = () => new Date().toISOString().split("T")[0];
+const today = () => localDateString();
 
 async function getJSON(url: string): Promise<unknown> {
   const res = await fetch(url, { credentials: "same-origin" });

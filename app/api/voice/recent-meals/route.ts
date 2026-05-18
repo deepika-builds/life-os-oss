@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getNutritionRange } from "@/lib/notion";
 import { sumNutrients } from "@/lib/nutrition";
+import { localDateString } from "@/lib/date";
 
 // Returns last N days of meals (default 3, max 7) grouped by date.
 export async function GET(request: NextRequest) {
   try {
     const days = Math.min(7, Math.max(1, Number(request.nextUrl.searchParams.get("days") ?? "3")));
     const today = new Date();
-    const end = today.toISOString().split("T")[0];
+    const end = localDateString(today);
     const startDate = new Date(today);
     startDate.setDate(today.getDate() - (days - 1));
-    const start = startDate.toISOString().split("T")[0];
+    const start = localDateString(startDate);
 
     const meals = await getNutritionRange(start, end);
 

@@ -11,6 +11,7 @@ import type { DailyTotals, DailyNutritionLog, NutrientValues } from "@/lib/types
 import type { FitnessEntry } from "@/lib/fitness";
 import { NUTRIENT_KEYS } from "@/lib/constants";
 import { ActionFab } from "@/components/action-fab";
+import { localDateString } from "@/lib/date";
 
 const fadeInUp = {
   hidden: { opacity: 0, y: 16 },
@@ -30,7 +31,7 @@ interface FitnessData {
 }
 
 function todayStr(): string {
-  return new Date().toISOString().split("T")[0];
+  return localDateString();
 }
 
 function scaleNutrients(nutrients: NutrientValues, factor: number): NutrientValues {

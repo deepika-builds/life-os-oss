@@ -7,6 +7,7 @@ import { QuickLogGrid } from "@/components/quick-log-grid";
 import { ImageInput } from "@/components/image-input";
 import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
+import { localDateString } from "@/lib/date";
 
 type Tab = "manual" | "voice" | "quick" | "photo" | "search";
 type MealType = "Breakfast" | "Mid Morning Snack" | "Lunch" | "Dinner" | "Evening Snack" | "Snack" | "Supplement";
@@ -128,7 +129,7 @@ export default function LogFoodPage() {
     setIsLogging(true);
     try {
       const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      const today = urlParams?.get("date") ?? new Date().toISOString().split("T")[0];
+      const today = urlParams?.get("date") ?? localDateString();
       const res = await fetch("/api/nutrition/log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

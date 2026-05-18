@@ -8,11 +8,12 @@ import {
   buildCalendarData,
 } from "@/lib/skincare";
 import type { AMProduct, PMProduct } from "@/lib/skincare";
+import { localDateString } from "@/lib/date";
 
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
-    const date = searchParams.get("date") ?? new Date().toISOString().split("T")[0];
+    const date = searchParams.get("date") ?? localDateString();
 
     const [entry, recentEntries] = await Promise.all([
       getSkincareEntry(date),
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const date = body.date ?? new Date().toISOString().split("T")[0];
+    const date = body.date ?? localDateString();
 
     const existing = await getSkincareEntry(date);
 

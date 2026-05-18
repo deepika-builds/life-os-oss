@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
+import { localDateString } from "@/lib/date";
 
 // Append-only JSONL log of voice session events for cross-provider evaluation.
 // One file per day per provider: data/voice-eval/2026-05-09-gemini.jsonl
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
     }
 
     await fs.mkdir(LOG_DIR, { recursive: true });
-    const today = new Date().toISOString().split("T")[0];
+    const today = localDateString();
     const file = path.join(LOG_DIR, `${today}-${body.provider}.jsonl`);
 
     const line =

@@ -1,5 +1,6 @@
 import { Client } from "@notionhq/client";
 import { cacheGet, cacheSet, cacheInvalidate } from "./cache";
+import { localDateString } from "./date";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 const DB_ID = process.env.NOTION_FITNESS_LOG_DB!;
@@ -125,7 +126,7 @@ export async function getWeekFitness(startDate: string): Promise<FitnessEntry[]>
   const start = new Date(startDate);
   const end = new Date(start);
   end.setDate(end.getDate() + 6);
-  const endDate = end.toISOString().split("T")[0];
+  const endDate = localDateString(end);
 
   const response = await notion.databases.query({
     database_id: DB_ID,

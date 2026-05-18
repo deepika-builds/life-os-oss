@@ -1,4 +1,5 @@
 import { USER_PREFS, dietSummary } from "./user-preferences";
+import { localDateString } from "@/lib/date";
 
 // Builds the system instruction for both providers.
 //
@@ -42,10 +43,10 @@ function dayContext(): { day: string; isWeekend: boolean; weekendNote: string } 
 
 export async function fetchSessionSnapshot(origin: string = ""): Promise<SessionSnapshot> {
   const today = new Date();
-  const todayStr = today.toISOString().split("T")[0];
+  const todayStr = localDateString(today);
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().split("T")[0];
+  const yesterdayStr = localDateString(yesterday);
 
   const [nutrition, cycle, fitness, yesterdayData, patterns] = await Promise.all([
     fetch(`${origin}/api/nutrition/today?date=${todayStr}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
