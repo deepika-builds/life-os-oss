@@ -53,3 +53,15 @@ next-env.d.ts
 
 # voice eval logs (local only)
 data/voice-eval/*.jsonl
+
+# IDE / agent configs (per-user, often contain absolute paths and tokens)
+.cursor/
+.claude/
+.windsurfrules
+.agents/
+.jetro/
+.mcp.json
+AGENT.md
+
+# auto-generated agent plans / specs (internal — not for OSS surface)
+docs/superpowers/
