@@ -16,7 +16,16 @@ interface EvalEvent {
 
 const LOG_DIR = path.join(process.cwd(), "data", "voice-eval");
 
+// Filesystem writes outside /tmp are not allowed on Vercel/serverless.
+// Short-circuit in production unless explicitly opted-in via env var.
+const LOG_ENABLED =
+  process.env.NODE_ENV !== "production" ||
+  process.env.VOICE_EVAL_ENABLED === "true";
+
 export async function POST(request: NextRequest) {
+  if (!LOG_ENABLED) {
+    return NextResponse.json({ ok: true, skipped: true });
+  }
   try {
     const body = (await request.json()) as EvalEvent;
     if (!body.provider || !body.event) {
