@@ -414,22 +414,10 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, sele
             setPendingMealType(handoff.args.mealType || "Lunch");
             setPendingMeals(handoff.args.meals || []);
             setState("confirm");
-            // Stop mic and connection — user is in confirm UI
-            cancelAnimationFrame(animFrameRef.current);
-            setBars(new Array(16).fill(0));
-            if (streamRef.current) {
-              streamRef.current.getTracks().forEach((t) => t.stop());
-              streamRef.current = null;
-            }
-            try {
-              dc.close();
-            } catch {}
-            try {
-              pc.close();
-            } catch {}
-            pcRef.current = null;
-            dcRef.current = null;
-            activeRef.current = false;
+            // Stop mic + tear down all refs uniformly (closes AudioContext,
+            // clears timers, stops tracks). stopAll handles every ref the
+            // inline teardown used to miss.
+            stopAll();
           });
           return;
         }

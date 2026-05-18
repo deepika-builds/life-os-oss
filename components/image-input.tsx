@@ -3,6 +3,44 @@
 import { useState, useRef } from "react";
 import type { AnalyzedFood } from "@/lib/types";
 
+// Downsamples to <=maxDim px on the long edge and re-encodes as JPEG.
+// Modern phone photos are ~4 MB; raw base64 of that is ~5.4 MB and exceeds
+// Vercel's default body size limit. Claude vision downsamples to 1568px
+// internally, so anything larger is bandwidth + cost waste.
+async function resizeImage(
+  file: File,
+  maxDim: number,
+  quality: number
+): Promise<{ dataUrl: string; base64: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("File read failed"));
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Image decode failed"));
+      img.onload = () => {
+        const longEdge = Math.max(img.width, img.height);
+        const scale = longEdge > maxDim ? maxDim / longEdge : 1;
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Canvas 2D context unavailable"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        resolve({ dataUrl, base64: dataUrl.split(",")[1] });
+      };
+      img.src = e.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 interface ImageInputProps {
   onResult: (items: AnalyzedFood[]) => void;
   disabled?: boolean;
@@ -17,39 +55,29 @@ export function ImageInput({ onResult, disabled }: ImageInputProps) {
 
   const handleFile = async (file: File) => {
     setError(null);
-
-    // Show preview
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const dataUrl = e.target?.result as string;
+    setIsAnalyzing(true);
+    try {
+      const { dataUrl, base64 } = await resizeImage(file, 1280, 0.85);
       setPreview(dataUrl);
 
-      // Extract base64 and mime type
-      const base64 = dataUrl.split(",")[1];
-      const mimeType = file.type || "image/jpeg";
+      const res = await fetch("/api/nutrition/analyze-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: base64, mimeType: "image/jpeg" }),
+      });
 
-      setIsAnalyzing(true);
-      try {
-        const res = await fetch("/api/nutrition/analyze-image", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: base64, mimeType }),
-        });
-
-        if (!res.ok) {
-          throw new Error("Analysis failed");
-        }
-
-        const data = await res.json();
-        onResult(data.items);
-      } catch (err) {
-        console.error("Image analysis error:", err);
-        setError("Failed to analyze image. Please try again.");
-      } finally {
-        setIsAnalyzing(false);
+      if (!res.ok) {
+        throw new Error("Analysis failed");
       }
-    };
-    reader.readAsDataURL(file);
+
+      const data = await res.json();
+      onResult(data.items);
+    } catch (err) {
+      console.error("Image analysis error:", err);
+      setError("Failed to analyze image. Please try again.");
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -41,7 +41,7 @@ export async function POST() {
       const text = await res.text();
       console.error("OpenAI session mint failed:", res.status, text);
       return NextResponse.json(
-        { error: `OpenAI returned ${res.status}: ${text.slice(0, 300)}` },
+        { error: `OpenAI returned ${res.status}` },
         { status: 502 }
       );
     }

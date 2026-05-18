@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
+import { safeMessage } from "@/lib/error-response";
 
 const SYSTEM_PROMPT = `You are a nutrition assistant for a health tracking app. You have two jobs:
 
@@ -80,10 +81,10 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json(parsed);
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error("Gemini API error:", e);
     return NextResponse.json(
-      { error: "Failed to process with Gemini", details: e.message },
+      { error: safeMessage(e, "Failed to process with Gemini") },
       { status: 500 }
     );
   }

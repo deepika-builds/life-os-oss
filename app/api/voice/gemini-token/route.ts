@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+import { safeMessage } from "@/lib/error-response";
 
 // Mints an ephemeral auth token for Gemini Live so the browser can connect
 // directly to wss://generativelanguage.googleapis.com/... without a proxy
@@ -32,7 +33,7 @@ export async function POST() {
   } catch (error) {
     console.error("Gemini token mint error:", error);
     return NextResponse.json(
-      { error: (error as Error).message || "Failed to mint Gemini token" },
+      { error: safeMessage(error, "Failed to mint Gemini token") },
       { status: 500 }
     );
   }
