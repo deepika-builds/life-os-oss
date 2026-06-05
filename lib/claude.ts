@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AnalyzedFood, FoodItem } from "./types";
+import { sanitizeForPrompt } from "./sanitize";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
@@ -74,8 +75,11 @@ export async function analyzeFood(
   text: string,
   savedFoods: FoodItem[]
 ): Promise<AnalyzedFood[]> {
+  // TRUST BOUNDARY: food names come from the Notion food library (user-authored,
+  // shareable post-OSS). Sanitize each name before splicing it into the prompt
+  // so a malicious entry can't break out of its line / inject instructions.
   const savedFoodContext = savedFoods.length > 0
-    ? `\n\nThe user has these saved foods in their library. If any match, use their exact nutrition values and include matchedFoodId:\n${savedFoods.map((f) => `- ${f.name} (id: ${f.id}, ${f.nutrients.calories} cal per ${f.servingSize}g serving)`).join("\n")}`
+    ? `\n\nThe user has these saved foods in their library. If any match, use their exact nutrition values and include matchedFoodId:\n${savedFoods.map((f) => `- ${sanitizeForPrompt(f.name)} (id: ${f.id}, ${f.nutrients.calories} cal per ${f.servingSize}g serving)`).join("\n")}`
     : "";
 
   const response = await anthropic.messages.create({
@@ -83,7 +87,21 @@ export async function analyzeFood(
     max_tokens: 2048,
     messages: [{
       role: "user",
-      content: `${FOOD_ANALYSIS_PROMPT}${savedFoodContext}\n\nFood description: "${text}"`,
+      content: [
+        {
+          // Static instruction + food-library block. Marked cacheable so
+          // repeated analyze calls within 5 min hit Anthropic's prompt cache
+          // instead of re-billing the (large) library each time.
+          type: "text",
+          text: `${FOOD_ANALYSIS_PROMPT}${savedFoodContext}`,
+          cache_control: { type: "ephemeral" },
+        },
+        {
+          // Dynamic per-request input — must stay OUTSIDE the cached block.
+          type: "text",
+          text: `\n\nFood description: "${text}"`,
+        },
+      ],
     }],
   });
 
@@ -107,9 +125,11 @@ export async function analyzeFoodImage(
   mimeType: string,
   savedFoods: FoodItem[]
 ): Promise<AnalyzedFood[]> {
+  // TRUST BOUNDARY: see analyzeFood — sanitize each Notion-sourced food name
+  // before it is concatenated into the prompt.
   const savedFoodContext =
     savedFoods.length > 0
-      ? `\n\nThe user has these saved foods in their library. If any match, use their exact nutrition values and include matchedFoodId:\n${savedFoods.map((f) => `- ${f.name} (id: ${f.id}, ${f.nutrients.calories} cal per ${f.servingSize}g serving)`).join("\n")}`
+      ? `\n\nThe user has these saved foods in their library. If any match, use their exact nutrition values and include matchedFoodId:\n${savedFoods.map((f) => `- ${sanitizeForPrompt(f.name)} (id: ${f.id}, ${f.nutrients.calories} cal per ${f.servingSize}g serving)`).join("\n")}`
       : "";
 
   const response = await anthropic.messages.create({
@@ -128,8 +148,11 @@ export async function analyzeFoodImage(
             },
           },
           {
+            // Static instruction + food-library block. Cacheable across calls
+            // (the per-request image above stays uncached).
             type: "text",
             text: `${IMAGE_ANALYSIS_PROMPT}${savedFoodContext}\n\nAnalyze this image and extract nutrition data.`,
+            cache_control: { type: "ephemeral" },
           },
         ],
       },

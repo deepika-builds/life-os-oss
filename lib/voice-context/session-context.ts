@@ -1,5 +1,6 @@
 import { USER_PREFS, dietSummary } from "./user-preferences";
 import { localDateString } from "@/lib/date";
+import { sanitizeForPrompt } from "@/lib/sanitize";
 
 // Builds the system instruction for both providers.
 //
@@ -70,10 +71,13 @@ function liveContextBlock(snap: SessionSnapshot): string {
     const r = snap.nutrition.remaining;
     const meals = snap.nutrition.meals || [];
     if (meals.length) {
+      // TRUST BOUNDARY: meal/food names originate from the Notion library and
+      // user-entered logs. Sanitize before splicing into the system prompt so a
+      // crafted name can't inject instructions into the voice coach's context.
       const ml = meals
         .map(
           (m: { mealType: string; name?: string; nutrients: { calories: number } }) =>
-            `${m.mealType}: ${m.name || "(unnamed)"} (${Math.round(m.nutrients.calories)} cal)`
+            `${m.mealType}: ${m.name ? sanitizeForPrompt(m.name) : "(unnamed)"} (${Math.round(m.nutrients.calories)} cal)`
         )
         .join("; ");
       lines.push(`Today's meals: ${ml}.`);
@@ -90,7 +94,7 @@ function liveContextBlock(snap: SessionSnapshot): string {
     const yMeals = snap.yesterday.meals
       .map(
         (m: { mealType: string; name?: string }) =>
-          `${m.mealType}: ${m.name || "(unnamed)"}`
+          `${m.mealType}: ${m.name ? sanitizeForPrompt(m.name) : "(unnamed)"}`
       )
       .join("; ");
     lines.push(`Yesterday: ${yMeals}.`);
@@ -99,7 +103,7 @@ function liveContextBlock(snap: SessionSnapshot): string {
   if (snap.patterns?.top_foods?.length) {
     const top = snap.patterns.top_foods
       .slice(0, 6)
-      .map((f: { name: string; eaten_n_times: number }) => `${f.name} (${f.eaten_n_times}×)`)
+      .map((f: { name: string; eaten_n_times: number }) => `${sanitizeForPrompt(f.name)} (${f.eaten_n_times}×)`)
       .join(", ");
     lines.push(`This week she's been eating: ${top}.`);
   }

@@ -11,7 +11,7 @@ import type {
   NutrientValues,
 } from "./types";
 import { NUTRIENT_KEYS, emptyNutrients } from "./constants";
-import { cacheGet, cacheSet, cacheInvalidate } from "./cache";
+import { cacheGet, cacheSet, cacheInvalidate, cacheInvalidateMatch } from "./cache";
 
 // ── Client ────────────────────────────────────────────────
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
@@ -183,8 +183,24 @@ export async function createDailyLog(
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("nutrition:");
+  invalidateNutritionForDate(log.date);
   return page.id;
+}
+
+// Scope cache eviction to just the date that was written:
+//   - the exact `nutrition:<date>` key (today's snapshot)
+//   - any `nutrition-range:<start>:<end>` key whose window covers that date
+// `nutrition:` keys are ISO YYYY-MM-DD, so lexicographic comparison equals
+// chronological comparison. Avoids the old broad `cacheInvalidate("nutrition:")`
+// that blew every date's cache (incl. unrelated dates) on any single write.
+function invalidateNutritionForDate(date: string): void {
+  cacheInvalidate(`nutrition:${date}`);
+  cacheInvalidateMatch((key) => {
+    if (!key.startsWith("nutrition-range:")) return false;
+    const [, start, end] = key.split(":");
+    if (!start || !end) return false;
+    return date >= start && date <= end;
+  });
 }
 
 // ── Meal Log Items ────────────────────────────────────────

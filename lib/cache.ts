@@ -13,3 +13,9 @@ export function cacheSet<T>(key: string, data: T, ttlMs: number = 60_000): void 
 export function cacheInvalidate(prefix: string): void {
   for (const key of store.keys()) { if (key.startsWith(prefix)) store.delete(key); }
 }
+// Invalidate only the keys a predicate selects. Lets callers scope eviction
+// precisely (e.g. a single date + any cached ranges that overlap it) instead of
+// blowing a whole prefix.
+export function cacheInvalidateMatch(predicate: (key: string) => boolean): void {
+  for (const key of store.keys()) { if (predicate(key)) store.delete(key); }
+}

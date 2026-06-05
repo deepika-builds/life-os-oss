@@ -3,6 +3,7 @@ import { Client } from "@notionhq/client";
 import { cacheInvalidate } from "@/lib/cache";
 import type { NutrientValues } from "@/lib/types";
 import { NUTRIENT_KEYS } from "@/lib/constants";
+import { updateMealSchema } from "@/lib/schemas/nutrition";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 
@@ -37,7 +38,12 @@ export async function PATCH(
 ) {
   try {
     const { id } = await params;
-    const body: { nutrients: NutrientValues } = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = updateMealSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as unknown as { nutrients: NutrientValues };
     if (!body.nutrients) {
       return NextResponse.json({ error: "nutrients required" }, { status: 400 });
     }

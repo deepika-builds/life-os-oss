@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getHealthProfile } from "@/lib/notion";
 import { Client } from "@notionhq/client";
 import { cacheInvalidate } from "@/lib/cache";
+import { healthProfilePatchSchema } from "@/lib/schemas/health-profile";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 
@@ -23,7 +24,12 @@ export async function GET() {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const body = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = healthProfilePatchSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as Record<string, number | undefined>;
     const profile = await getHealthProfile();
 
     if (!profile) {

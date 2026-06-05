@@ -2,16 +2,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
 import { localDateString } from "@/lib/date";
+import { appleSyncSchema } from "@/lib/schemas/fitness";
 
 export async function POST(request: NextRequest) {
   try {
-    let body: any = {};
+    let raw: unknown = {};
     try {
-      body = await request.json();
+      raw = await request.json();
     } catch {
       // If JSON parsing fails, try form data or just use defaults
-      body = {};
+      raw = {};
     }
+
+    const parsed = appleSyncSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as Record<string, any>;
 
     // Auto-fill date if missing — always use today
     const date = body.date || localDateString();

@@ -1,14 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createDailyLog, createMealLogItem, createFoodItem } from "@/lib/notion";
 import { sumNutrients } from "@/lib/nutrition";
-import type { LogMealRequest } from "@/lib/types";
+import type { LogMealRequest, NutrientValues } from "@/lib/types";
+import { logMealSchema } from "@/lib/schemas/nutrition";
+
+// Micronutrients that voice/image clients pad with a literal 0 when they have
+// no real estimate. Writing those zeros pollutes the Notion log (P3-1), so we
+// strip them here and let the Notion write leave the property unset instead.
+const MICRONUTRIENT_KEYS = [
+  "sugar", "iron", "zinc", "magnesium", "calcium",
+  "b12", "vitaminD", "folate", "potassium", "sodium",
+] as const;
+
+function normalizeNutrients(nutrients: NutrientValues): NutrientValues {
+  const cleaned = { ...nutrients } as Record<string, number | undefined>;
+  for (const key of MICRONUTRIENT_KEYS) {
+    if (!cleaned[key]) delete cleaned[key];
+  }
+  return cleaned as unknown as NutrientValues;
+}
 
 export async function POST(request: NextRequest) {
   try {
-    const body: LogMealRequest = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = logMealSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as unknown as LogMealRequest;
     if (!body.date || !body.mealType || !body.items?.length) {
       return NextResponse.json({ error: "date, mealType, and items are required" }, { status: 400 });
     }
+
+    // Default-out micronutrient zeros from each item before writing to Notion.
+    body.items = body.items.map((item) => ({
+      ...item,
+      nutrients: normalizeNutrients(item.nutrients),
+    }));
 
     // Per item: createFoodItem (optional) and createDailyLog run in parallel;
     // createMealLogItem waits on the daily log. Across items: everything is

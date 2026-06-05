@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
 import { localDateString } from "@/lib/date";
+import { evalLogSchema } from "@/lib/schemas/voice";
 
 // Append-only JSONL log of voice session events for cross-provider evaluation.
 // One file per day per provider: data/voice-eval/2026-05-09-gemini.jsonl
@@ -27,7 +28,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true, skipped: true });
   }
   try {
-    const body = (await request.json()) as EvalEvent;
+    const json = await request.json().catch(() => null);
+    const parsed = evalLogSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as EvalEvent;
     if (!body.provider || !body.event) {
       return NextResponse.json({ error: "provider and event required" }, { status: 400 });
     }

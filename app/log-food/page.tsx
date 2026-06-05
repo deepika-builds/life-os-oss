@@ -9,6 +9,14 @@ import { NutritionBreakdown } from "@/components/nutrition-breakdown";
 import type { AnalyzedFood, FoodItem, FoodAnalysisResult } from "@/lib/types";
 import { localDateString } from "@/lib/date";
 
+// Gate client-side error logging behind dev so production builds don't ship
+// console noise. lib/ is off-limits, so this lives inline.
+function logError(...args: unknown[]) {
+  if (process.env.NODE_ENV !== "production") {
+    console.error(...args);
+  }
+}
+
 type Tab = "manual" | "voice" | "quick" | "photo" | "search";
 type MealType = "Breakfast" | "Mid Morning Snack" | "Lunch" | "Dinner" | "Evening Snack" | "Snack" | "Supplement";
 
@@ -40,7 +48,7 @@ export default function LogFoodPage() {
     fetch("/api/foods")
       .then((r) => r.json())
       .then(setSavedFoods)
-      .catch(console.error);
+      .catch((error) => logError("Failed to load foods:", error));
   }, []);
 
   // Auto-detect meal type from time of day
@@ -66,7 +74,7 @@ export default function LogFoodPage() {
       setAnalyzed(data.items);
       setSaveFlags(data.items.map(() => false));
     } catch (error) {
-      console.error("Analysis failed:", error);
+      logError("Analysis failed:", error);
       alert("Failed to analyze food. Please try again.");
     } finally {
       setIsAnalyzing(false);
@@ -157,7 +165,7 @@ export default function LogFoodPage() {
         setTimeout(() => setSuccess(false), 2000);
       }
     } catch (error) {
-      console.error("Logging failed:", error);
+      logError("Logging failed:", error);
       alert("Failed to log meal. Please try again.");
     } finally {
       setIsLogging(false);

@@ -2,10 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyzeFood } from "@/lib/claude";
 import { getFoodLibrary } from "@/lib/notion";
 import type { AnalyzeFoodRequest } from "@/lib/types";
+import { analyzeFoodSchema } from "@/lib/schemas/nutrition";
 
 export async function POST(request: NextRequest) {
   try {
-    const body: AnalyzeFoodRequest = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = analyzeFoodSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as unknown as AnalyzeFoodRequest;
     if (!body.text || body.text.trim().length === 0) {
       return NextResponse.json({ error: "Food description is required" }, { status: 400 });
     }

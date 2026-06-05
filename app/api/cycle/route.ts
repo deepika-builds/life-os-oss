@@ -7,6 +7,7 @@ import {
   updateCycleEntry,
 } from "@/lib/cycle";
 import { localDateString } from "@/lib/date";
+import { cyclePostSchema } from "@/lib/schemas/cycle";
 
 export async function GET() {
   try {
@@ -34,7 +35,12 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = cyclePostSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data;
     const { action } = body;
 
     if (action === "period_started") {

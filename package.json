@@ -16,12 +16,19 @@
     "@ducanh2912/next-pwa": "^10.2.9",
     "@google/genai": "^1.46.0",
     "@notionhq/client": "^2.3.0",
+    "@supabase/ssr": "^0.10.3",
+    "@supabase/supabase-js": "^2.107.0",
+    "@upstash/ratelimit": "^2.0.8",
+    "@upstash/redis": "^1.38.0",
+    "drizzle-orm": "^0.45.2",
     "framer-motion": "^12.38.0",
     "mem0ai": "^2.4.5",
     "next": "16.1.7",
+    "razorpay": "^2.9.6",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "recharts": "^3.8.0"
+    "recharts": "^3.8.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^20",
@@ -30,6 +37,7 @@
     "@vitest/coverage-v8": "^3.2.4",
     "autoprefixer": "^10.4.27",
     "dotenv": "^17.3.1",
+    "drizzle-kit": "^0.31.10",
     "eslint": "^9",
     "eslint-config-next": "16.1.7",
     "jsdom": "^26.1.0",

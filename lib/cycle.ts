@@ -1,5 +1,6 @@
 import { Client } from "@notionhq/client";
 import { cacheGet, cacheSet, cacheInvalidate } from "./cache";
+import { localDateString } from "./date";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 const DB_ID = process.env.NOTION_CYCLE_TRACKER_DB!;
@@ -251,10 +252,11 @@ export function calculateCycleStatus(entries: CycleEntry[]): CycleStatus | null 
     periodLength: c.periodLength,
   }));
 
-  // Calculate next period prediction
+  // Calculate next period prediction. Use localDateString (not toISOString)
+  // so the date is formatted in the user's timezone — toISOString() reads back
+  // the UTC date and silently rolls back a day for positive UTC offsets.
   const nextPeriodMs = periodStart.getTime() + avgCycleLength * 24 * 60 * 60 * 1000;
-  const nextPeriodDateObj = new Date(nextPeriodMs);
-  const nextPeriodDate = nextPeriodDateObj.toISOString().split("T")[0];
+  const nextPeriodDate = localDateString(new Date(nextPeriodMs));
   const daysUntilPeriod = Math.ceil((nextPeriodMs - today.getTime()) / (1000 * 60 * 60 * 24));
 
   return {
@@ -391,7 +393,44 @@ export function getPhaseGuidance(phase: CyclePhase, phaseDay: number, phaseTotal
 }
 
 // ── Kept for backwards compatibility ────────────────────
+// Phase-level summary tips (not day-specific). Distinct from getPhaseGuidance,
+// which returns finer-grained advice keyed on the day within a phase. Each
+// summary reflects the canonical guidance for the phase as a whole.
+const PHASE_TIPS: Record<CyclePhase, { nutrition: string; fitness: string; wellness: string }> = {
+  Menstrual: {
+    nutrition:
+      "Iron is the priority: leafy greens, lentils, and beets paired with vitamin C for absorption. Warming, anti-inflammatory foods like ginger and turmeric help with cramps.",
+    fitness:
+      "Low intensity only — gentle yoga, stretching, or a slow walk. Rest is the smart choice; nothing high intensity.",
+    wellness:
+      "Prioritise rest and recovery: extra sleep, a hot water bottle, and a lighter calendar. This isn't weakness — it's smart recovery.",
+  },
+  Follicular: {
+    nutrition:
+      "Protein and complex carbs to fuel rising energy — eggs, legumes, whole grains. Fermented and fibre-rich foods support estrogen metabolism.",
+    fitness:
+      "Build momentum: light-to-moderate cardio, yoga flows, and progressively heavier strength training as energy climbs.",
+    wellness:
+      "Start new projects and brainstorm — your brain is primed for novelty. Schedule demanding work and bold moves this week.",
+  },
+  Ovulation: {
+    nutrition:
+      "Light and clean: salads, fresh fruit, and leafy greens. Skip heavy meals that cause bloating during your peak window.",
+    fitness:
+      "Your strongest window — go high intensity. Best time for PRs, competitions, or intense classes.",
+    wellness:
+      "Show up fully: record content, lead the meeting, have the conversation you've been putting off. You're at your most magnetic.",
+  },
+  Luteal: {
+    nutrition:
+      "Magnesium-rich foods (nuts, seeds, dark leafy greens, dark chocolate) and B vitamins to support your nervous system. Reduce sugar and caffeine to ease PMS.",
+    fitness:
+      "Moderate intensity: Pilates, steady cardio, and strength at 70–80%. Honour fatigue signals as your period approaches.",
+    wellness:
+      "Deep work and finishing what you started early on; later, protect your sleep, reduce commitments, and be kind to yourself.",
+  },
+};
+
 export function getPhaseTips(phase: CyclePhase): { nutrition: string; fitness: string; wellness: string } {
-  const g = getPhaseGuidance(phase, 1, 5);
-  return { nutrition: g.nutrition, fitness: g.workout, wellness: g.wellness };
+  return PHASE_TIPS[phase];
 }

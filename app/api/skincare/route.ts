@@ -9,6 +9,7 @@ import {
 } from "@/lib/skincare";
 import type { AMProduct, PMProduct } from "@/lib/skincare";
 import { localDateString } from "@/lib/date";
+import { skincarePostSchema } from "@/lib/schemas/skincare";
 
 export async function GET(request: NextRequest) {
   try {
@@ -36,13 +37,18 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = skincarePostSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data;
     const date = body.date ?? localDateString();
 
     const existing = await getSkincareEntry(date);
 
-    const amProducts: AMProduct[] = body.amProducts ?? [];
-    const pmProducts: PMProduct[] = body.pmProducts ?? [];
+    const amProducts: AMProduct[] = (body.amProducts ?? []) as AMProduct[];
+    const pmProducts: PMProduct[] = (body.pmProducts ?? []) as PMProduct[];
     const amDone = body.amDone ?? amProducts.length === 5;
     const pmDone = body.pmDone ?? pmProducts.length === 5;
 

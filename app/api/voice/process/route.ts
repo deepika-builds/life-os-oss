@@ -1,6 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
 import { safeMessage } from "@/lib/error-response";
+import { sanitizeForPrompt } from "@/lib/sanitize";
+import { voiceProcessSchema } from "@/lib/schemas/voice";
 
 const SYSTEM_PROMPT = `You are a nutrition assistant for a health tracking app. You have two jobs:
 
@@ -41,7 +43,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { text } = await req.json();
+  const json = await req.json().catch(() => null);
+  const parsed = voiceProcessSchema.safeParse(json);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const { text } = parsed.data;
   if (!text || typeof text !== "string") {
     return NextResponse.json({ error: "Missing text" }, { status: 400 });
   }
@@ -58,7 +65,7 @@ export async function POST(req: NextRequest) {
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
-      contents: `Current time context: ${timeContext}\n\nUser said: "${text}"`,
+      contents: `Current time context: ${timeContext}\n\nUser said: "${sanitizeForPrompt(text)}"`,
       config: {
         systemInstruction: SYSTEM_PROMPT,
         temperature: 0.3,

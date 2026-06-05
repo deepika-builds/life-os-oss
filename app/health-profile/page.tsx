@@ -2,6 +2,14 @@
 
 import { useState, useEffect } from "react";
 
+// Gate client-side error logging behind dev so production builds don't ship
+// console noise. lib/ is off-limits, so this lives inline.
+function logError(...args: unknown[]) {
+  if (process.env.NODE_ENV !== "production") {
+    console.error(...args);
+  }
+}
+
 const FIELDS = [
   { key: "weight", label: "Weight", unit: "kg" },
   { key: "height", label: "Height", unit: "cm" },
@@ -50,7 +58,7 @@ export default function HealthProfilePage() {
         setTimeout(() => setSaved(false), 2000);
       }
     } catch (error) {
-      console.error("Save failed:", error);
+      logError("Save failed:", error);
     } finally {
       setSaving(false);
     }

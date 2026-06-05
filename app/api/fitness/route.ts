@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTodayFitness, getWeekFitness, createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
 import { localDateString } from "@/lib/date";
+import { fitnessPostSchema } from "@/lib/schemas/fitness";
 
 export async function GET(request: NextRequest) {
   try {
@@ -27,7 +28,12 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = fitnessPostSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data;
     const date = body.date ?? localDateString();
 
     const id = await createOrUpdateFitness({
@@ -35,8 +41,8 @@ export async function POST(request: NextRequest) {
       steps: body.steps ?? 0,
       activeCalories: body.activeCalories ?? 0,
       restingCalories: body.restingCalories ?? 0,
-      workouts: (body.workouts ?? []).map((w: { type: WorkoutType; duration: number; calories: number; avgHeartRate?: number; maxHeartRate?: number }) => ({
-        type: w.type ?? "Other",
+      workouts: (body.workouts ?? []).map((w) => ({
+        type: (w.type ?? "Other") as WorkoutType,
         duration: w.duration ?? 0,
         calories: w.calories ?? 0,
         avgHeartRate: w.avgHeartRate,

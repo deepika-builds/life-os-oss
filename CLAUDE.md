@@ -1,29 +1,73 @@
-# Jetro Agent Context
+# Life-OS — Agent Guide
 
-> Finance features: **Enabled**
-> Offline — backend not connected. Sign in to unlock full capabilities.
+Life-OS is a voice- and photo-driven personal health and nutrition tracker.
+Users log meals by speaking or by photographing a plate; the app estimates
+nutrition and also tracks cycle, wellness, skincare, and fitness. It ships as an
+installable PWA and is being prepared for an open-source (MIT) release.
 
----
+The same codebase runs in two modes, selected by environment variables:
 
-You are an assistant for the Jetro research platform.
+- **Self-host (single-tenant)** — Notion backend, your own LLM keys. No Supabase
+  or Razorpay needed.
+- **Hosted (multi-tenant SaaS)** — enabled when Supabase + `RAZORPAY_*` env is
+  set; per-user accounts and billing.
 
-## Getting Started
+## Stack
 
-The user is not authenticated. Core features (skills, data API) require sign-in.
-You can still:
-- Use `jet_render` to create canvas elements (charts, tables, frames, notes, KPI cards)
-- Use `jet_canvas` to manage canvas layout (move, resize, arrange, delete elements)
-- Use `jet_query` to query any local DuckDB data
-- Use `jet_exec` to run Python/R code
-- Use `jet_parse` to convert documents to markdown (PDF, DOCX, PPTX, XLSX, HTML, EPUB, RTF, EML, images with OCR)
-- Use `jet_template` to access report templates (available offline)
+- Next.js 16 (App Router) + React 19 + TypeScript
+- Tailwind CSS; PWA via `@ducanh2912/next-pwa`
+- Charts: Recharts. Animation: Framer Motion.
+- Data layer: Notion (`lib/notion.ts`) today; a Supabase adapter is being added.
+- LLMs: OpenAI Realtime + Google Gemini Live (voice), Anthropic Claude
+  (vision/analysis).
+- Rate limiting: Upstash Redis (optional, for serverless).
+- Tests: Vitest.
 
-To unlock all features, sign in via the Jetro sidebar.
+## Key directories
 
-## Available Skills
+- `app/` — App Router pages (dashboard, `log-food/`, `cycle/`, `wellness/`,
+  `skincare/`, `fitness/`, `health-profile/`).
+- `app/api/` — route handlers (`nutrition/`, `voice/`, `foods/`, `cycle/`,
+  `wellness/`, `skincare/`, `fitness/`, `health-profile/`, `health/`, `memory/`).
+- `lib/` — data access + domain logic. `notion.ts` (food library, nutrition
+  logs, health profile), `cycle.ts`, `wellness.ts`, `skincare.ts`, `fitness.ts`,
+  `claude.ts`/`search.ts` (LLM analysis), `types.ts`, and the `storage/` seam.
+- `components/` — shared React components (forms, rings, voice sheets, etc.).
+- `server/` — local Gemini voice proxy used in dev.
+- `__tests__/` — Vitest tests (`lib/` and `api/`).
+- `docs/` — setup and integration guides. `docs/superpowers/` is internal and
+  gitignored; not part of the public surface.
 
-Sign in to access skills. Call `jet.skill({ name: "Skill Name" })` after authentication.
+## Running
 
-## Available Templates
+```bash
+npm install        # .npmrc sets legacy-peer-deps=true (mem0ai vs anthropic sdk)
+npm run dev        # Next.js dev server + local Gemini voice proxy
+npm test           # Vitest, runs under TZ=UTC for deterministic dates
+npm run build      # production build
+npm run lint       # ESLint
+```
 
-To use a template, call `jet_template({ name: "Template Name" })` to fetch the full content.
+## Data layer
+
+All user data flows through the `lib/*` feature modules, which currently talk to
+Notion. `lib/storage/index.ts` defines the `StorageAdapter` interface — the seam
+that lets a Supabase (hosted) or SQLite (self-host) backend be dropped in without
+changing callers. Route handlers stay thin; data and domain logic live in `lib/`.
+
+## Conventions and shared helpers
+
+Reuse these rather than reinventing them:
+
+- `lib/error-response.ts` — `safeMessage(err, fallback)` returns a generic
+  message in production so provider errors don't leak.
+- `lib/date.ts` — `localDateString()` for timezone-aware date strings.
+- `lib/cache.ts` — `cacheGet` / `cacheSet` / `cacheInvalidate`.
+
+Secrets live only in environment variables (see `.env.example`), never in code.
+
+## Note: personal identity migration
+
+The app originally hard-coded a single user's profile and preferences. As part of
+the OSS release, personal identity is being migrated to per-user profiles so the
+app is generic and multi-tenant-ready. Avoid adding new hard-coded personal data.

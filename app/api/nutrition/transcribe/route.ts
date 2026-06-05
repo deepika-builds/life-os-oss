@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
+import { transcribeSchema } from "@/lib/schemas/voice";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
@@ -7,7 +8,12 @@ const anthropic = new Anthropic({
 
 export async function POST(request: NextRequest) {
   try {
-    const { audio, mimeType } = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = transcribeSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const { audio, mimeType } = parsed.data;
 
     if (!audio) {
       return NextResponse.json({ error: "No audio provided" }, { status: 400 });

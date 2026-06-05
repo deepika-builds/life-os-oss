@@ -28,12 +28,58 @@ type SheetState = "connecting" | "listening" | "speaking" | "confirm" | "process
 
 const MODEL = "gemini-3.1-flash-live-preview";
 
-function logEvent(event: string, payload?: unknown) {
-  fetch("/api/voice/eval-log", {
+// Eval events are buffered and flushed on a short interval (and on
+// pagehide / unmount) rather than fired one-fetch-per-event. During a
+// session dozens of events fire in quick succession; batching them via
+// navigator.sendBeacon (with a keepalive fetch fallback) avoids hammering
+// the server and survives the page being torn down. The server contract
+// is unchanged — each buffered event is still POSTed as its own
+// { provider, event, payload, ts } body.
+const EVAL_LOG_URL = "/api/voice/eval-log";
+const EVAL_FLUSH_INTERVAL_MS = 5000;
+
+interface BufferedEvalEvent {
+  provider: "gemini";
+  event: string;
+  payload?: unknown;
+  ts: string;
+}
+
+const evalBuffer: BufferedEvalEvent[] = [];
+
+function sendEvalEvent(evt: BufferedEvalEvent): boolean {
+  const body = JSON.stringify(evt);
+  if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+    try {
+      const blob = new Blob([body], { type: "application/json" });
+      if (navigator.sendBeacon(EVAL_LOG_URL, blob)) return true;
+    } catch {}
+  }
+  // Fallback: keepalive fetch so it survives page teardown.
+  fetch(EVAL_LOG_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ provider: "gemini", event, payload }),
+    body,
+    keepalive: true,
   }).catch(() => {});
+  return true;
+}
+
+function flushEvalBuffer() {
+  if (evalBuffer.length === 0) return;
+  // Drain the buffer; re-queueing on failure would risk unbounded growth
+  // on a flaky network, which is exactly what we're avoiding here.
+  const pending = evalBuffer.splice(0, evalBuffer.length);
+  for (const evt of pending) sendEvalEvent(evt);
+}
+
+function logEvent(event: string, payload?: unknown) {
+  evalBuffer.push({
+    provider: "gemini",
+    event,
+    payload,
+    ts: new Date().toISOString(),
+  });
 }
 
 export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider, selectedDate }: VoiceSheetGeminiProps) {
@@ -422,13 +468,33 @@ export function VoiceSheetGemini({ onClose, onMealLogged, onSwitchProvider, sele
     }
   }, [processAudioQueue, handleToolCall, userText]);
 
+  // Keep the latest startSession in a ref so the mount-only effect below can
+  // call it without listing it as a dependency (useEffectEvent-style). This
+  // lets us drop the eslint-disable while preserving mount-only behavior.
+  const startSessionRef = useRef(startSession);
+  startSessionRef.current = startSession;
+
+  // Flush buffered eval events on a short interval and when the page is being
+  // hidden/unloaded so events aren't lost on teardown. Defined before the
+  // session effect so its cleanup runs LAST on unmount — i.e. after stopAll()
+  // has pushed the final session_end event into the buffer.
   useEffect(() => {
-    startSession();
+    const interval = setInterval(flushEvalBuffer, EVAL_FLUSH_INTERVAL_MS);
+    const onPageHide = () => flushEvalBuffer();
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("pagehide", onPageHide);
+      flushEvalBuffer();
+    };
+  }, []);
+
+  useEffect(() => {
+    startSessionRef.current();
     return () => {
       stopAll();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [stopAll]);
 
   const handleConfirm = async () => {
     if (pendingMeals.length === 0) {

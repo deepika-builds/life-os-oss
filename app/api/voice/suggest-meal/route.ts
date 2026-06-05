@@ -5,6 +5,8 @@ import { getCycleEntries, calculateCycleStatus, getPhaseGuidance } from "@/lib/c
 import { dailyTotals, remainingNutrients } from "@/lib/nutrition";
 import type { NutrientValues, FoodItem } from "@/lib/types";
 import { USER_PREFS, isFoodAllowed } from "@/lib/voice-context/user-preferences";
+import { sanitizeForPrompt } from "@/lib/sanitize";
+import { suggestMealSchema } from "@/lib/schemas/voice";
 
 interface SuggestMealRequest {
   mealType: "Breakfast" | "Lunch" | "Dinner" | "Snack";
@@ -31,8 +33,11 @@ const MEAL_SHARE: Record<string, number> = {
 function formatItem(food: FoodItem, targetCal: number) {
   const cal = Math.round(food.nutrients.calories);
   return {
-    name: food.name,
-    portion: food.customPortion || `1 serving`,
+    // Food names/portions come from Notion (untrusted post-OSS) and this
+    // payload is fed back into the voice agent's prompt — sanitize to defang
+    // prompt-injection (P2-1).
+    name: sanitizeForPrompt(food.name),
+    portion: sanitizeForPrompt(food.customPortion || `1 serving`),
     calories: cal,
     protein_g: Math.round(food.nutrients.protein),
     carbs_g: Math.round(food.nutrients.carbs),
@@ -46,8 +51,8 @@ function formatPair(a: FoodItem, b: FoodItem, targetCal: number) {
   const cal = Math.round(a.nutrients.calories + b.nutrients.calories);
   return {
     items: [
-      { name: a.name, portion: a.customPortion || "1 serving", calories: Math.round(a.nutrients.calories) },
-      { name: b.name, portion: b.customPortion || "1 serving", calories: Math.round(b.nutrients.calories) },
+      { name: sanitizeForPrompt(a.name), portion: sanitizeForPrompt(a.customPortion || "1 serving"), calories: Math.round(a.nutrients.calories) },
+      { name: sanitizeForPrompt(b.name), portion: sanitizeForPrompt(b.customPortion || "1 serving"), calories: Math.round(b.nutrients.calories) },
     ],
     combined_calories: cal,
     combined_protein_g: Math.round(a.nutrients.protein + b.nutrients.protein),
@@ -106,7 +111,12 @@ function scoreFood(food: FoodItem, targetCal: number, targetProtein: number, pha
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as SuggestMealRequest;
+    const json = await request.json().catch(() => null);
+    const parsed = suggestMealSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const body = parsed.data as SuggestMealRequest;
     const mealType = body.mealType;
     const notes = body.notes ?? "";
     const today = localDateString();
@@ -212,7 +222,7 @@ export async function POST(request: NextRequest) {
             "paneer, tofu, eggs"
           )
         : null,
-      user_notes: notes,
+      user_notes: sanitizeForPrompt(notes),
       mode: weekend ? "weekend" : "weekday",
       single_options: singles,
       paired_options: pairs,

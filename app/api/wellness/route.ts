@@ -8,6 +8,7 @@ import {
   getJournalPrompt,
 } from "@/lib/wellness";
 import { localDateString } from "@/lib/date";
+import { wellnessPostSchema } from "@/lib/schemas/wellness";
 
 export async function GET(request: NextRequest) {
   try {
@@ -35,7 +36,15 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const json = await request.json().catch(() => null);
+    const parsed = wellnessPostSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    // Notion enums (MoodScore/MoodTag/etc.) are free-form multi-select strings
+    // here; the lib accepts whatever value the user configured, so keep the
+    // downstream type loose as it was pre-validation.
+    const body = parsed.data as Record<string, any>;
     const date = body.date ?? localDateString();
 
     // Check if entry exists for today
