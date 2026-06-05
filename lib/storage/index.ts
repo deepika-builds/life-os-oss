@@ -12,11 +12,11 @@
 // talk directly to Notion. This interface mirrors their public operations so a
 // Supabase or SQLite adapter can be dropped in without touching callers.
 //
-// NOTE: This file is the SEAM ONLY. It defines the contract; it does not
-// implement any adapter. Adapter implementations (Notion, Supabase, SQLite)
-// will live in sibling files (e.g. `lib/storage/notion.ts`) and be selected at
-// runtime via `StorageBackend` based on which environment variables are set.
+// Adapter implementations live in sibling files (`notion-adapter.ts`,
+// `supabase-adapter.ts`; a `sqlite-adapter.ts` may follow) and are selected at
+// runtime by {@link getStorage} based on which environment variables are set.
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   FoodItem,
   DailyNutritionLog,
@@ -27,6 +27,8 @@ import type { CycleEntry } from "../cycle";
 import type { WellnessEntry } from "../wellness";
 import type { SkincareEntry } from "../skincare";
 import type { FitnessEntry } from "../fitness";
+import { createNotionAdapter } from "./notion-adapter";
+import { createSupabaseAdapter } from "./supabase-adapter";
 
 /**
  * Which concrete backend implements {@link StorageAdapter}. The active backend
@@ -109,4 +111,51 @@ export interface StorageAdapter {
   getTodayFitness(date: string): Promise<FitnessEntry | null>;
   getWeekFitness(startDate: string): Promise<FitnessEntry[]>;
   createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Promise<string>;
+}
+
+// ── Adapter factories ──────────────────────────────────────────────────────
+export { createNotionAdapter } from "./notion-adapter";
+export { createSupabaseAdapter } from "./supabase-adapter";
+
+/**
+ * Which backend {@link getStorage} will select for the current deployment,
+ * derived purely from environment configuration. Supabase wins when its URL is
+ * configured (hosted / multi-tenant); otherwise we fall back to Notion
+ * (self-host / single-tenant).
+ */
+export function activeBackend(): StorageBackend {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL ? "supabase" : "notion";
+}
+
+/**
+ * Resolve the active {@link StorageAdapter} for a request.
+ *
+ * Backend selection is environment-driven:
+ *   • `NEXT_PUBLIC_SUPABASE_URL` set → Supabase (hosted, multi-tenant). The
+ *     caller MUST pass a per-request Supabase client carrying the authenticated
+ *     user's access token so RLS (`auth.uid() = user_id`) scopes data to that
+ *     user. Build it upstream (e.g. `@supabase/ssr`'s `createServerClient`);
+ *     never pass a service-role client (it bypasses RLS).
+ *   • otherwise → Notion (self-host, single-tenant). No client needed; the
+ *     adapter delegates to the `lib/` Notion functions, which read
+ *     `NOTION_TOKEN` from the environment.
+ *
+ * @param client The per-request Supabase client. Required when the Supabase
+ *   backend is active; ignored for Notion.
+ */
+export function getStorage(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client?: SupabaseClient<any, any, any>
+): StorageAdapter {
+  if (activeBackend() === "supabase") {
+    if (!client) {
+      throw new Error(
+        "getStorage: Supabase backend is active (NEXT_PUBLIC_SUPABASE_URL set) " +
+          "but no per-request Supabase client was provided. Pass a client built " +
+          "from the authenticated user's session so RLS can scope the data."
+      );
+    }
+    return createSupabaseAdapter(client);
+  }
+  return createNotionAdapter();
 }
