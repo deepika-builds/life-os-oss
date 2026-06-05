@@ -39,7 +39,11 @@ function clientIp(request: NextRequest): string | null {
 
 // Public API routes that must stay reachable without a session (health checks,
 // the OAuth/magic-link callback exchange, etc.). Extend cautiously.
-const PUBLIC_API_PREFIXES = ["/api/health", "/api/public"];
+const PUBLIC_API_PREFIXES = [
+  "/api/health",
+  "/api/public",
+  "/api/billing/webhook", // Razorpay calls this server-to-server; it authenticates via HMAC signature, not a session.
+];
 
 function isPublicApiPath(pathname: string): boolean {
   return PUBLIC_API_PREFIXES.some(
@@ -51,7 +55,7 @@ function isPublicApiPath(pathname: string): boolean {
 // only). These are the sign-in surface and the OAuth/magic-link exchange — a
 // signed-out user has to be able to reach them, otherwise the login redirect
 // would loop. (Static assets are already excluded by the matcher below.)
-const PUBLIC_PAGE_PREFIXES = ["/login", "/auth"];
+const PUBLIC_PAGE_PREFIXES = ["/login", "/auth", "/pricing"];
 
 function isPublicPagePath(pathname: string): boolean {
   return PUBLIC_PAGE_PREFIXES.some(
