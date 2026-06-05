@@ -455,7 +455,8 @@ async function migrateMealLogItems(
   const pages = await fetchAllPages(DB.mealLogItems);
   counts.meal_log_items.read = pages.length;
 
-  let skippedNoParent = 0;
+  let skippedNoRelation = 0; // meal item has no "Daily Log" link in Notion
+  let skippedUnmappedParent = 0; // link points to a daily-log page that didn't migrate
 
   for (const page of pages) {
     const p = page.properties;
@@ -469,7 +470,8 @@ async function migrateMealLogItems(
     // parent_log_id is NOT NULL + FK; without a migrated parent we cannot
     // insert. Skip and report (keeps the run idempotent and non-fatal).
     if (!parentLogId) {
-      skippedNoParent++;
+      if (!parentNotionId) skippedNoRelation++;
+      else skippedUnmappedParent++;
       continue;
     }
 
@@ -513,10 +515,12 @@ async function migrateMealLogItems(
     counts.meal_log_items.wrote++;
   }
 
-  const skipNote =
-    skippedNoParent > 0
-      ? ` (skipped ${skippedNoParent} with no migrated parent log)`
-      : "";
+  const skipParts: string[] = [];
+  if (skippedNoRelation > 0)
+    skipParts.push(`${skippedNoRelation} with no "Daily Log" link in Notion`);
+  if (skippedUnmappedParent > 0)
+    skipParts.push(`${skippedUnmappedParent} whose parent log did not migrate`);
+  const skipNote = skipParts.length ? ` (skipped: ${skipParts.join("; ")})` : "";
   console.log(
     `  read ${counts.meal_log_items.read} → wrote ${counts.meal_log_items.wrote} (new)${skipNote}`
   );
@@ -790,7 +794,7 @@ async function migrateFitness(): Promise<void> {
     const row = {
       user_id: TARGET_USER_ID,
       date,
-      steps: getNumber(p, "Steps") || null,
+      steps: Math.round(getNumber(p, "Steps")) || null, // Notion "Steps" can be fractional; column is integer
       active_calories: num(getNumber(p, "Active Calories")),
       resting_calories: num(getNumber(p, "Resting Calories")),
       workouts: workouts.length > 0 ? workouts : null,
