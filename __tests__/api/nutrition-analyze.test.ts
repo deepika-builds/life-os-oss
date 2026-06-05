@@ -2,7 +2,21 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/claude", () => ({ analyzeFood: vi.fn() }));
-vi.mock("@/lib/notion", () => ({ getFoodLibrary: vi.fn() }));
+// The route resolves getFoodLibrary through the storage adapter, which (in
+// self-host/test mode) is the Notion adapter — and that adapter reads *every*
+// lib/notion export at construction time. So the mock must expose all of them,
+// not just the one the route calls, or vitest's "no export defined" guard
+// throws while the adapter object is being built. Only getFoodLibrary is
+// asserted on; the rest are inert stubs.
+vi.mock("@/lib/notion", () => ({
+  getFoodLibrary: vi.fn(),
+  createFoodItem: vi.fn(),
+  createDailyLog: vi.fn(),
+  createMealLogItem: vi.fn(),
+  getTodayNutrition: vi.fn(),
+  getNutritionRange: vi.fn(),
+  getHealthProfile: vi.fn(),
+}));
 
 import { POST } from "@/app/api/nutrition/analyze/route";
 import { analyzeFood } from "@/lib/claude";

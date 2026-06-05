@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getNutritionRange } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 
 // Reads the last N days of meals and surfaces patterns the agent can use to
@@ -13,7 +13,8 @@ export async function GET(request: NextRequest) {
     startDate.setDate(today.getDate() - (days - 1));
     const start = localDateString(startDate);
 
-    const meals = await getNutritionRange(start, end);
+    const storage = await getRequestStorage();
+    const meals = await storage.getNutritionRange(start, end);
     if (meals.length === 0) {
       return NextResponse.json({ days, sample_size: 0, message: "No meals logged in this window" });
     }

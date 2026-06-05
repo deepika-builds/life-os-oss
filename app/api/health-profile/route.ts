@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getHealthProfile } from "@/lib/notion";
-import { Client } from "@notionhq/client";
-import { cacheInvalidate } from "@/lib/cache";
+import { getRequestStorage } from "@/lib/storage/request";
 import { healthProfilePatchSchema } from "@/lib/schemas/health-profile";
-
-const notion = new Client({ auth: process.env.NOTION_TOKEN });
 
 export async function GET() {
   try {
-    const profile = await getHealthProfile();
+    const storage = await getRequestStorage();
+    const profile = await storage.getHealthProfile();
     if (!profile) {
       return NextResponse.json(
         { error: "Health profile not set up" },
@@ -30,42 +27,17 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
     const body = parsed.data as Record<string, number | undefined>;
-    const profile = await getHealthProfile();
+    const storage = await getRequestStorage();
+    const profile = await storage.getHealthProfile();
 
     if (!profile) {
       return NextResponse.json({ error: "Health profile not found" }, { status: 404 });
     }
 
-    // Map JS field names to the EXACT Notion property names used in lib/notion.ts
-    const fieldMap: Record<string, string> = {
-      weight: "Weight (kg)",
-      height: "Height (cm)",
-      age: "Age",
-      bodyFatPercent: "Body Fat %",
-      muscleMass: "Muscle Mass (kg)",
-      bmr: "BMR",
-      tdee: "TDEE",
-      calorieTarget: "Calorie Target",
-      proteinTarget: "Protein Target (g)",
-      satFatLimit: "Sat Fat Limit (g)",
-      stepGoal: "Step Goal",
-      targetWeight: "Target Weight (kg)",
-      targetBodyFatPercent: "Target Body Fat %",
-    };
-
-    const properties: Record<string, { number: number }> = {};
-    for (const [jsKey, notionKey] of Object.entries(fieldMap)) {
-      if (body[jsKey] !== undefined) {
-        properties[notionKey] = { number: body[jsKey] };
-      }
-    }
-
-    await notion.pages.update({
-      page_id: profile.id,
-      properties,
-    });
-
-    cacheInvalidate("health-profile");
+    // Only pass through the numeric fields the schema validated; the adapter
+    // maps these to the backend's storage (Notion property names in self-host
+    // mode) and performs the same cache invalidation.
+    await storage.updateHealthProfile(profile.id, body);
 
     return NextResponse.json({ success: true });
   } catch (error) {

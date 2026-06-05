@@ -1,12 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getWellnessEntry,
-  getRecentWellnessEntries,
-  createWellnessEntry,
-  updateWellnessEntry,
-  calculateStreaks,
-  getJournalPrompt,
-} from "@/lib/wellness";
+import { calculateStreaks, getJournalPrompt } from "@/lib/wellness";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 import { wellnessPostSchema } from "@/lib/schemas/wellness";
 
@@ -15,9 +9,10 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const date = searchParams.get("date") ?? localDateString();
 
+    const storage = await getRequestStorage();
     const [entry, recentEntries] = await Promise.all([
-      getWellnessEntry(date),
-      getRecentWellnessEntries(30),
+      storage.getWellnessEntry(date),
+      storage.getRecentWellnessEntries(30),
     ]);
 
     const streaks = calculateStreaks(recentEntries);
@@ -47,12 +42,13 @@ export async function POST(request: NextRequest) {
     const body = parsed.data as Record<string, any>;
     const date = body.date ?? localDateString();
 
+    const storage = await getRequestStorage();
     // Check if entry exists for today
-    const existing = await getWellnessEntry(date);
+    const existing = await storage.getWellnessEntry(date);
 
     if (existing) {
       // Update existing entry
-      await updateWellnessEntry(existing.id, {
+      await storage.updateWellnessEntry(existing.id, {
         moodScore: body.moodScore,
         moodTags: body.moodTags ?? [],
         journalEntry: body.journalEntry ?? "",
@@ -69,7 +65,7 @@ export async function POST(request: NextRequest) {
     const hour = new Date().getHours();
     const timeOfDay = hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : "Evening";
 
-    const id = await createWellnessEntry({
+    const id = await storage.createWellnessEntry({
       date,
       time: timeOfDay,
       moodScore: body.moodScore ?? "",

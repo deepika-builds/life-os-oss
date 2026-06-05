@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createDailyLog, createMealLogItem, createFoodItem } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { sumNutrients } from "@/lib/nutrition";
 import type { LogMealRequest, NutrientValues } from "@/lib/types";
 import { logMealSchema } from "@/lib/schemas/nutrition";
@@ -38,6 +38,8 @@ export async function POST(request: NextRequest) {
       nutrients: normalizeNutrients(item.nutrients),
     }));
 
+    const storage = await getRequestStorage();
+
     // Per item: createFoodItem (optional) and createDailyLog run in parallel;
     // createMealLogItem waits on the daily log. Across items: everything is
     // independent, so the whole map runs in parallel. Cuts a 4-item meal
@@ -46,7 +48,7 @@ export async function POST(request: NextRequest) {
       body.items.map(async (item) => {
         const foodItemIdPromise =
           !item.foodItemId && item.saveToLibrary
-            ? createFoodItem({
+            ? storage.createFoodItem({
                 name: item.name,
                 category: body.mealType as any,
                 cuisine: "Other",
@@ -58,7 +60,7 @@ export async function POST(request: NextRequest) {
               })
             : Promise.resolve(item.foodItemId);
 
-        const logIdPromise = createDailyLog({
+        const logIdPromise = storage.createDailyLog({
           date: body.date,
           mealType: body.mealType,
           inputMethod: body.inputMethod,
@@ -73,7 +75,7 @@ export async function POST(request: NextRequest) {
           logIdPromise,
         ]);
 
-        const itemId = await createMealLogItem({
+        const itemId = await storage.createMealLogItem({
           parentLogId: logId,
           foodItemId: foodItemId ?? "",
           quantity: item.quantity,

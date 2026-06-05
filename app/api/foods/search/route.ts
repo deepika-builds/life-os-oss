@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getFoodLibrary } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { searchFoods } from "@/lib/search";
 import type { AnalyzedFood } from "@/lib/types";
 
@@ -14,7 +14,8 @@ export async function GET(request: NextRequest) {
 
   try {
     // Search user's food library first
-    const savedFoods = await getFoodLibrary();
+    const storage = await getRequestStorage();
+    const savedFoods = await storage.getFoodLibrary();
     const libraryMatches: AnalyzedFood[] = savedFoods
       .filter((f) => f.name.toLowerCase().includes(query))
       .map((f) => ({

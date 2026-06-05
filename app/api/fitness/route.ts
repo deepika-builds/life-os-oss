@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTodayFitness, getWeekFitness, createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 import { fitnessPostSchema } from "@/lib/schemas/fitness";
 
@@ -14,9 +14,10 @@ export async function GET(request: NextRequest) {
     weekStart.setDate(weekStart.getDate() - 6);
     const weekStartDate = localDateString(weekStart);
 
+    const storage = await getRequestStorage();
     const [today, week] = await Promise.all([
-      getTodayFitness(date),
-      getWeekFitness(weekStartDate),
+      storage.getTodayFitness(date),
+      storage.getWeekFitness(weekStartDate),
     ]);
 
     return NextResponse.json({ today, week });
@@ -36,7 +37,8 @@ export async function POST(request: NextRequest) {
     const body = parsed.data;
     const date = body.date ?? localDateString();
 
-    const id = await createOrUpdateFitness({
+    const storage = await getRequestStorage();
+    const id = await storage.createOrUpdateFitness({
       date,
       steps: body.steps ?? 0,
       activeCalories: body.activeCalories ?? 0,

@@ -398,6 +398,31 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
       return rows.map(mapDailyLog);
     },
 
+    // Soft-delete maps to a hard DELETE here: the `meal_log_items.parent_log_id`
+    // FK is `ON DELETE CASCADE` (see lib/db/schema.ts), so removing the parent
+    // row also removes its line items. RLS still scopes the delete to the owner.
+    async deleteDailyLog(id: string): Promise<void> {
+      const res = await client
+        .from("daily_nutrition_log")
+        .delete()
+        .eq("id", id);
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    // Overwrite the whole nutrients jsonb blob for one logged meal. The Notion
+    // path rewrites every nutrient prop; here the column is a single jsonb, so
+    // we replace it wholesale to match that "set all 16 keys" semantics.
+    async updateDailyLogNutrients(
+      id: string,
+      nutrients: NutrientValues
+    ): Promise<void> {
+      const res = await client
+        .from("daily_nutrition_log")
+        .update({ nutrients })
+        .eq("id", id);
+      if (res.error) throw new Error(res.error.message);
+    },
+
     // ── Health Profile ─────────────────────────────────────
     async getHealthProfile(): Promise<HealthProfile | null> {
       const res = await client
@@ -407,6 +432,40 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
         .maybeSingle();
       const row = unwrap<HealthProfileRow | null>(res);
       return row ? mapHealthProfile(row) : null;
+    },
+
+    // Patch only the supplied numeric fields of the health-profile row, mapping
+    // each camelCase domain key to its snake_case column. Omitted keys are left
+    // unchanged (mirrors the Notion PATCH, which only writes provided fields).
+    async updateHealthProfile(
+      id: string,
+      updates: Partial<Omit<HealthProfile, "id">>
+    ): Promise<void> {
+      const colByKey: Record<keyof Omit<HealthProfile, "id">, string> = {
+        weight: "weight",
+        height: "height",
+        age: "age",
+        bodyFatPercent: "body_fat_percent",
+        muscleMass: "muscle_mass",
+        bmr: "bmr",
+        tdee: "tdee",
+        calorieTarget: "calorie_target",
+        proteinTarget: "protein_target",
+        satFatLimit: "sat_fat_limit",
+        stepGoal: "step_goal",
+        targetWeight: "target_weight",
+        targetBodyFatPercent: "target_body_fat_percent",
+      };
+      const patch: Record<string, unknown> = {};
+      for (const key of Object.keys(colByKey) as (keyof typeof colByKey)[]) {
+        const v = updates[key];
+        if (v !== undefined) patch[colByKey[key]] = v;
+      }
+      const res = await client
+        .from("health_profile")
+        .update(patch)
+        .eq("id", id);
+      if (res.error) throw new Error(res.error.message);
     },
 
     // ── Cycle ──────────────────────────────────────────────

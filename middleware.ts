@@ -8,7 +8,7 @@ function clientIp(request: NextRequest): string | null {
   return request.headers.get("x-real-ip");
 }
 
-// ── Middleware: who is allowed to hit /api/* ───────────────────────────────
+// ── Middleware: who is allowed to hit /api/* and the app's pages ───────────
 //
 // Two deployment modes, distinguished purely by whether the public Supabase env
 // is configured:
@@ -16,14 +16,17 @@ function clientIp(request: NextRequest): string | null {
 //   • Self-host (single-tenant, no Supabase env): UNCHANGED legacy behavior.
 //     Same-origin browser requests from the PWA pass; external callers (iOS
 //     Shortcut, CLI) must present `Authorization: Bearer <API_SECRET>`; if
-//     API_SECRET is unset we deny-by-default with 503.
+//     API_SECRET is unset we deny-by-default with 503. PAGE routes are open —
+//     never redirected.
 //
 //   • Hosted (multi-tenant, Supabase env set): the bearer-token path is
 //     PRESERVED verbatim for the apple-sync / iOS-Shortcut integration and any
 //     non-browser caller (self-host parity, scripts). On top of that, browser
 //     requests to protected API routes additionally require a valid Supabase
 //     session. We always refresh the Supabase session cookie so it never goes
-//     stale mid-session.
+//     stale mid-session. PAGE routes additionally require a session: a
+//     signed-out user hitting any page other than /login or /auth/* is
+//     redirected to /login (with the original path in ?next=).
 //
 // The new Supabase auth requirement is gated behind THREE conditions, all of
 // which must hold, so we never lock out existing routes:
@@ -40,6 +43,18 @@ const PUBLIC_API_PREFIXES = ["/api/health", "/api/public"];
 
 function isPublicApiPath(pathname: string): boolean {
   return PUBLIC_API_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`)
+  );
+}
+
+// Page routes that must stay reachable WITHOUT a Supabase session (hosted mode
+// only). These are the sign-in surface and the OAuth/magic-link exchange — a
+// signed-out user has to be able to reach them, otherwise the login redirect
+// would loop. (Static assets are already excluded by the matcher below.)
+const PUBLIC_PAGE_PREFIXES = ["/login", "/auth"];
+
+function isPublicPagePath(pathname: string): boolean {
+  return PUBLIC_PAGE_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
 }
@@ -77,13 +92,46 @@ export async function middleware(request: NextRequest) {
   const isApi = pathname.startsWith("/api/");
 
   if (!isApi) {
-    // Hosted mode: keep the session cookie fresh on every navigation so server
-    // components see a valid user. Self-host: nothing to do.
-    if (SUPABASE_CONFIGURED) {
-      const { response } = await updateSession(request);
+    // ── Page / navigation requests ──────────────────────────────────────────
+    //
+    // Self-host (no Supabase env): UNCHANGED — pages are open, the app handles
+    // anything it needs. No redirect, ever. (The 15 self-host middleware tests
+    // exercise this path for "/" and "/dashboard".)
+    if (!SUPABASE_CONFIGURED) {
+      return NextResponse.next();
+    }
+
+    // Hosted mode: always refresh the session cookie on every navigation so
+    // server components see a valid user. `updateSession` also returns the
+    // authenticated user, which we use for the page-auth gate below.
+    const { response, user } = await updateSession(request);
+
+    // Public pages (the sign-in surface + the OAuth/magic-link callback) must
+    // stay reachable when signed out, or the redirect below would loop. Static
+    // assets are already excluded by the matcher, so they never reach here.
+    if (isPublicPagePath(pathname)) {
       return response;
     }
-    return NextResponse.next();
+
+    // Any other page with NO authenticated session: bounce to /login. Preserve
+    // the originally-requested path in `?next=` so /auth/callback can return the
+    // user there after sign-in. We redirect off `request.nextUrl` (clone) and
+    // carry over the refreshed cookies from `response` so the session that was
+    // just refreshed isn't dropped on the redirect.
+    if (!user) {
+      const loginUrl = request.nextUrl.clone();
+      loginUrl.pathname = "/login";
+      loginUrl.search = "";
+      loginUrl.searchParams.set("next", pathname);
+      const redirect = NextResponse.redirect(loginUrl);
+      for (const cookie of response.cookies.getAll()) {
+        redirect.cookies.set(cookie);
+      }
+      return redirect;
+    }
+
+    // Signed-in: serve the page with the freshened session cookie.
+    return response;
   }
 
   // ── /api/* below ──────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { localDateString } from "@/lib/date";
-import { getTodayNutrition, getHealthProfile, getFoodLibrary } from "@/lib/notion";
-import { getCycleEntries, calculateCycleStatus, getPhaseGuidance } from "@/lib/cycle";
+import { getRequestStorage } from "@/lib/storage/request";
+import { calculateCycleStatus, getPhaseGuidance } from "@/lib/cycle";
 import { dailyTotals, remainingNutrients } from "@/lib/nutrition";
 import type { NutrientValues, FoodItem } from "@/lib/types";
 import { USER_PREFS, isFoodAllowed } from "@/lib/voice-context/user-preferences";
@@ -121,11 +121,12 @@ export async function POST(request: NextRequest) {
     const notes = body.notes ?? "";
     const today = localDateString();
 
+    const storage = await getRequestStorage();
     const [meals, profile, foods, cycleEntries] = await Promise.all([
-      getTodayNutrition(today),
-      getHealthProfile(),
-      getFoodLibrary(),
-      getCycleEntries(10),
+      storage.getTodayNutrition(today),
+      storage.getHealthProfile(),
+      storage.getFoodLibrary(),
+      storage.getCycleEntries(10),
     ]);
 
     const consumed = dailyTotals(meals);

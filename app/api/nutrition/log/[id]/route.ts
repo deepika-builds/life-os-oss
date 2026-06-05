@@ -1,29 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Client } from "@notionhq/client";
-import { cacheInvalidate } from "@/lib/cache";
+import { getRequestStorage } from "@/lib/storage/request";
+import { cacheInvalidateMatch } from "@/lib/cache";
 import type { NutrientValues } from "@/lib/types";
-import { NUTRIENT_KEYS } from "@/lib/constants";
 import { updateMealSchema } from "@/lib/schemas/nutrition";
 
-const notion = new Client({ auth: process.env.NOTION_TOKEN });
+// P2-4: a logged-meal write only invalidates nutrition reads. The route only
+// receives the meal id (no date), so we can't pin a single `nutrition:<date>`
+// key — but we can scope the eviction to the nutrition cache namespace instead
+// of relying on a prefix call that missed `nutrition-range:` keys. This drops
+// both `nutrition:<date>` snapshots and `nutrition-range:<start>:<end>` windows
+// while leaving unrelated caches (food-library, health-profile, …) intact.
+function invalidateNutritionCaches(): void {
+  cacheInvalidateMatch(
+    (key) => key.startsWith("nutrition:") || key.startsWith("nutrition-range:")
+  );
+}
 
-const NUTRIENT_PROP_NAMES: Record<string, string> = {
-  calories: "Calories", protein: "Protein", carbs: "Carbs", fat: "Fat",
-  fiber: "Fiber", sugar: "Sugar", saturatedFat: "Saturated Fat",
-  iron: "Iron", zinc: "Zinc", magnesium: "Magnesium", calcium: "Calcium",
-  b12: "B12", vitaminD: "Vitamin D", folate: "Folate",
-  potassium: "Potassium", sodium: "Sodium",
-};
-
-// DELETE — archive the Notion page (soft delete)
+// DELETE — archive the logged meal (soft delete)
 export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    await notion.pages.update({ page_id: id, archived: true });
-    cacheInvalidate("nutrition:");
+    const storage = await getRequestStorage();
+    await storage.deleteDailyLog(id);
+    invalidateNutritionCaches();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Delete meal error:", error);
@@ -48,20 +50,10 @@ export async function PATCH(
       return NextResponse.json({ error: "nutrients required" }, { status: 400 });
     }
 
-    const properties: Record<string, unknown> = {};
-    for (const key of NUTRIENT_KEYS) {
-      const propName = NUTRIENT_PROP_NAMES[key];
-      properties[propName] = {
-        number: (body.nutrients as unknown as Record<string, number>)[key] ?? 0,
-      };
-    }
+    const storage = await getRequestStorage();
+    await storage.updateDailyLogNutrients(id, body.nutrients);
 
-    await notion.pages.update({
-      page_id: id,
-      properties: properties as Record<string, never>,
-    });
-
-    cacheInvalidate("nutrition:");
+    invalidateNutritionCaches();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Update meal error:", error);

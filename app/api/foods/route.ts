@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getFoodLibrary, createFoodItem } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { createFoodSchema } from "@/lib/schemas/nutrition";
 import type { FoodItem } from "@/lib/types";
 
 export async function GET() {
   try {
-    const foods = await getFoodLibrary();
+    const storage = await getRequestStorage();
+    const foods = await storage.getFoodLibrary();
     return NextResponse.json(foods);
   } catch (error) {
     console.error("Food library error:", error);
@@ -20,7 +21,8 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
-    const id = await createFoodItem(parsed.data as unknown as Omit<FoodItem, "id">);
+    const storage = await getRequestStorage();
+    const id = await storage.createFoodItem(parsed.data as unknown as Omit<FoodItem, "id">);
     return NextResponse.json({ id });
   } catch (error) {
     console.error("Create food error:", error);

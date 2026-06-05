@@ -1,13 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getSkincareEntry,
-  getRecentSkincareEntries,
-  createSkincareEntry,
-  updateSkincareEntry,
-  calculateStreaks,
-  buildCalendarData,
-} from "@/lib/skincare";
+import { calculateStreaks, buildCalendarData } from "@/lib/skincare";
 import type { AMProduct, PMProduct } from "@/lib/skincare";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 import { skincarePostSchema } from "@/lib/schemas/skincare";
 
@@ -16,9 +10,10 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const date = searchParams.get("date") ?? localDateString();
 
+    const storage = await getRequestStorage();
     const [entry, recentEntries] = await Promise.all([
-      getSkincareEntry(date),
-      getRecentSkincareEntries(31),
+      storage.getSkincareEntry(date),
+      storage.getRecentSkincareEntries(31),
     ]);
 
     const streaks = calculateStreaks(recentEntries);
@@ -45,7 +40,8 @@ export async function POST(request: NextRequest) {
     const body = parsed.data;
     const date = body.date ?? localDateString();
 
-    const existing = await getSkincareEntry(date);
+    const storage = await getRequestStorage();
+    const existing = await storage.getSkincareEntry(date);
 
     const amProducts: AMProduct[] = (body.amProducts ?? []) as AMProduct[];
     const pmProducts: PMProduct[] = (body.pmProducts ?? []) as PMProduct[];
@@ -53,7 +49,7 @@ export async function POST(request: NextRequest) {
     const pmDone = body.pmDone ?? pmProducts.length === 5;
 
     if (existing) {
-      await updateSkincareEntry(existing.id, {
+      await storage.updateSkincareEntry(existing.id, {
         amDone,
         amProducts,
         pmDone,
@@ -63,7 +59,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ id: existing.id, updated: true });
     }
 
-    const id = await createSkincareEntry({
+    const id = await storage.createSkincareEntry({
       date,
       amDone,
       amProducts,

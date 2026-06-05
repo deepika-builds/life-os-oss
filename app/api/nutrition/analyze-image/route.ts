@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeFoodImage } from "@/lib/claude";
-import { getFoodLibrary } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { analyzeImageSchema, imageMimeTypeSchema } from "@/lib/schemas/nutrition";
 
 export async function POST(request: NextRequest) {
@@ -27,7 +27,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const savedFoods = await getFoodLibrary();
+    const storage = await getRequestStorage();
+    const savedFoods = await storage.getFoodLibrary();
     const items = await analyzeFoodImage(image, mimeType, savedFoods);
 
     return NextResponse.json({

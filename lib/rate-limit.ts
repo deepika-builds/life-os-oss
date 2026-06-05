@@ -73,8 +73,7 @@ export function categoryFor(pathname: string): Category | null {
     pathname === "/api/nutrition/transcribe" ||
     pathname === "/api/foods" ||
     pathname === "/api/voice/process" ||
-    pathname === "/api/voice/suggest-meal" ||
-    pathname === "/api/memory"
+    pathname === "/api/voice/suggest-meal"
   ) {
     return "llm";
   }

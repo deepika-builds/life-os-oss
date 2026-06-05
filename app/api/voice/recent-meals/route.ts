@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getNutritionRange } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import { sumNutrients } from "@/lib/nutrition";
 import { localDateString } from "@/lib/date";
 
@@ -13,7 +13,8 @@ export async function GET(request: NextRequest) {
     startDate.setDate(today.getDate() - (days - 1));
     const start = localDateString(startDate);
 
-    const meals = await getNutritionRange(start, end);
+    const storage = await getRequestStorage();
+    const meals = await storage.getNutritionRange(start, end);
 
     const byDate: Record<string, typeof meals> = {};
     for (const m of meals) {

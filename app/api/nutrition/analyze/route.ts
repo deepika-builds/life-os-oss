@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeFood } from "@/lib/claude";
-import { getFoodLibrary } from "@/lib/notion";
+import { getRequestStorage } from "@/lib/storage/request";
 import type { AnalyzeFoodRequest } from "@/lib/types";
 import { analyzeFoodSchema } from "@/lib/schemas/nutrition";
 
@@ -15,7 +15,8 @@ export async function POST(request: NextRequest) {
     if (!body.text || body.text.trim().length === 0) {
       return NextResponse.json({ error: "Food description is required" }, { status: 400 });
     }
-    const savedFoods = await getFoodLibrary();
+    const storage = await getRequestStorage();
+    const savedFoods = await storage.getFoodLibrary();
     const items = await analyzeFood(body.text, savedFoods);
     return NextResponse.json({ items, rawInput: body.text, inputMethod: body.inputMethod ?? "Manual" });
   } catch (error) {

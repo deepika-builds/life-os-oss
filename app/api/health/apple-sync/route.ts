@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createOrUpdateFitness } from "@/lib/fitness";
 import type { WorkoutType } from "@/lib/fitness";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 import { appleSyncSchema } from "@/lib/schemas/fitness";
 
@@ -23,7 +23,8 @@ export async function POST(request: NextRequest) {
     // Auto-fill date if missing — always use today
     const date = body.date || localDateString();
 
-    const id = await createOrUpdateFitness({
+    const storage = await getRequestStorage();
+    const id = await storage.createOrUpdateFitness({
       date,
       steps: Number(body.steps) || 0,
       activeCalories: Number(body.activeCalories) || 0,

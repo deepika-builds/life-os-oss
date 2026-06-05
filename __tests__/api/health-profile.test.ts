@@ -1,13 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+// The route resolves data access through the storage adapter, which (in
+// self-host/test mode) is the Notion adapter — and that adapter reads *every*
+// lib/notion export at construction time. So the mock must expose all of them,
+// not just the one the route calls, or vitest's "no export defined" guard
+// throws while the adapter object is being built. Only getHealthProfile is
+// asserted on; the rest are inert stubs.
 vi.mock("@/lib/notion", () => ({
   getHealthProfile: vi.fn(),
+  getFoodLibrary: vi.fn(),
+  createFoodItem: vi.fn(),
+  createDailyLog: vi.fn(),
+  createMealLogItem: vi.fn(),
+  getTodayNutrition: vi.fn(),
+  getNutritionRange: vi.fn(),
 }));
 
-// The route also instantiates its own `notion` client and calls
-// `notion.pages.update()` directly. We mock the Notionhq client constructor
-// so no real HTTP calls are made.
+// The Notion adapter performs the health-profile update inline via its own
+// `notion` client (`notion.pages.update()`) — and the adapter's cache
+// invalidation runs through the same path. We mock the Notionhq client
+// constructor so no real HTTP calls are made.
 vi.mock("@notionhq/client", () => ({
   Client: vi.fn().mockImplementation(() => ({
     pages: { update: vi.fn().mockResolvedValue({}) },

@@ -22,6 +22,7 @@ import type {
   DailyNutritionLog,
   MealLogItem,
   HealthProfile,
+  NutrientValues,
 } from "../types";
 import type { CycleEntry } from "../cycle";
 import type { WellnessEntry } from "../wellness";
@@ -67,9 +68,32 @@ export interface StorageAdapter {
     startDate: string,
     endDate: string
   ): Promise<DailyNutritionLog[]>;
+  /**
+   * Soft-delete a logged meal/snack (a `daily_nutrition_log` row). On Notion
+   * this archives the page; on Supabase it deletes the row (and cascades to its
+   * `meal_log_items`). The UI's `meal.id` is the daily-log id returned by
+   * {@link createDailyLog}.
+   */
+  deleteDailyLog(id: string): Promise<void>;
+  /**
+   * Overwrite just the nutrient values of an existing logged meal (used when a
+   * portion multiplier is changed). Leaves all other fields untouched.
+   */
+  updateDailyLogNutrients(
+    id: string,
+    nutrients: NutrientValues
+  ): Promise<void>;
 
   // ── Health Profile ─────────────────────────────────────────
   getHealthProfile(): Promise<HealthProfile | null>;
+  /**
+   * Patch numeric fields of the (single) health profile by id. Only the
+   * provided keys are written; omitted keys are left unchanged.
+   */
+  updateHealthProfile(
+    id: string,
+    updates: Partial<Omit<HealthProfile, "id">>
+  ): Promise<void>;
 
   // ── Cycle ──────────────────────────────────────────────────
   getCycleEntries(limit?: number): Promise<CycleEntry[]>;

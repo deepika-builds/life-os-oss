@@ -1,17 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getCycleEntries,
-  calculateCycleStatus,
-  getPhaseGuidance,
-  createCycleEntry,
-  updateCycleEntry,
-} from "@/lib/cycle";
+import { calculateCycleStatus, getPhaseGuidance } from "@/lib/cycle";
+import { getRequestStorage } from "@/lib/storage/request";
 import { localDateString } from "@/lib/date";
 import { cyclePostSchema } from "@/lib/schemas/cycle";
 
 export async function GET() {
   try {
-    const entries = await getCycleEntries(10);
+    const storage = await getRequestStorage();
+    const entries = await storage.getCycleEntries(10);
     const status = calculateCycleStatus(entries);
 
     if (!status) {
@@ -42,9 +38,10 @@ export async function POST(request: NextRequest) {
     }
     const body = parsed.data;
     const { action } = body;
+    const storage = await getRequestStorage();
 
     if (action === "period_started") {
-      const entries = await getCycleEntries(2);
+      const entries = await storage.getCycleEntries(2);
       const today = localDateString();
 
       // Calculate cycle length for previous cycle
@@ -60,11 +57,11 @@ export async function POST(request: NextRequest) {
           const cycleLength = Math.floor(
             (todayDate.getTime() - prevStart.getTime()) / (1000 * 60 * 60 * 24)
           );
-          await updateCycleEntry(prev.id, { cycleLength });
+          await storage.updateCycleEntry(prev.id, { cycleLength });
         }
       }
 
-      const id = await createCycleEntry({
+      const id = await storage.createCycleEntry({
         cycleNumber,
         periodStart: today,
         periodEnd: null,
@@ -79,7 +76,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "period_ended") {
-      const entries = await getCycleEntries(1);
+      const entries = await storage.getCycleEntries(1);
       if (entries.length === 0) {
         return NextResponse.json({ error: "No active cycle found" }, { status: 400 });
       }
@@ -92,7 +89,7 @@ export async function POST(request: NextRequest) {
         (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
       ) + 1;
 
-      await updateCycleEntry(current.id, {
+      await storage.updateCycleEntry(current.id, {
         periodEnd: today,
         periodLength,
         currentPhase: "Follicular",
@@ -102,7 +99,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "log_daily") {
-      const entries = await getCycleEntries(1);
+      const entries = await storage.getCycleEntries(1);
       if (entries.length === 0) {
         return NextResponse.json({ error: "No active cycle found" }, { status: 400 });
       }
@@ -110,7 +107,7 @@ export async function POST(request: NextRequest) {
       const { mood, symptoms }: { mood?: string; symptoms?: string[] } = body;
       const symptomList: string[] = symptoms ?? [];
       if (mood) symptomList.unshift(`Mood: ${mood}`);
-      await updateCycleEntry(current.id, { symptoms: symptomList });
+      await storage.updateCycleEntry(current.id, { symptoms: symptomList });
       return NextResponse.json({ ok: true });
     }
 
