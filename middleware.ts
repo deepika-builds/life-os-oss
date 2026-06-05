@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
+import { checkRateLimit, rateLimitIdentifier } from "@/lib/rate-limit";
+
+function clientIp(request: NextRequest): string | null {
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]!.trim();
+  return request.headers.get("x-real-ip");
+}
 
 // ── Middleware: who is allowed to hit /api/* ───────────────────────────────
 //
@@ -83,6 +90,20 @@ export async function middleware(request: NextRequest) {
 
   // Dev convenience: unchanged from the original — never gate localhost.
   if (process.env.NODE_ENV === "development") return NextResponse.next();
+
+  // Rate limiting (P0-4): reject floods on the LLM-/billing-fronting routes
+  // before doing any Supabase session work, keyed by client IP. No-op for
+  // non-sensitive routes and when Upstash is not configured.
+  const rl = await checkRateLimit(pathname, rateLimitIdentifier(null, clientIp(request)));
+  if (!rl.ok) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rl.retryAfterSeconds ?? 60) },
+      }
+    );
+  }
 
   // The bearer-token contract is identical in both modes. Compute it up front so
   // a valid token short-circuits ALL further checks (Shortcut / CLI path).
