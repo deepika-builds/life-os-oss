@@ -8,7 +8,7 @@ branch and PR conventions, and code style.
 Requirements: Node.js 20+ and npm.
 
 ```bash
-git clone https://github.com/<your-org>/life-os.git
+git clone https://github.com/deepika-builds/life-os-oss.git
 cd life-os
 cp .env.example .env.local   # fill in the keys you need
 npm install
