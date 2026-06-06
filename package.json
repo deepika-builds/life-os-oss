@@ -22,7 +22,6 @@
     "@upstash/redis": "^1.38.0",
     "drizzle-orm": "^0.45.2",
     "framer-motion": "^12.38.0",
-    "mem0ai": "^2.4.5",
     "next": "16.1.7",
     "postgres": "^3.4.9",
     "razorpay": "^2.9.6",
