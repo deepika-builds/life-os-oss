@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { localDateString, localDateStringOffset, getUserTimezone } from "@/lib/date";
+import { describe, it, expect, afterEach } from "vitest";
+import { localDateString, localDateStringOffset, getUserTimezone, mondayOf } from "@/lib/date";
 
 describe("localDateString", () => {
   const savedTz = process.env.NEXT_PUBLIC_USER_TZ;
@@ -79,6 +79,35 @@ describe("localDateStringOffset", () => {
     const futureDate = new Date(Date.UTC(fY, fM - 1, fD));
     const diffDays = (futureDate.getTime() - todayDate.getTime()) / (1000 * 60 * 60 * 24);
     expect(diffDays).toBe(7);
+  });
+});
+
+describe("mondayOf", () => {
+  it("returns the same date for a Monday (idempotent)", () => {
+    expect(mondayOf("2026-07-13")).toBe("2026-07-13");
+    // Applying it twice changes nothing.
+    expect(mondayOf(mondayOf("2026-07-16"))).toBe("2026-07-13");
+  });
+
+  it("maps every weekday of a known week to that week's Monday", () => {
+    // Week of Mon 2026-07-13 .. Sun 2026-07-19.
+    expect(mondayOf("2026-07-13")).toBe("2026-07-13"); // Mon
+    expect(mondayOf("2026-07-14")).toBe("2026-07-13"); // Tue
+    expect(mondayOf("2026-07-15")).toBe("2026-07-13"); // Wed
+    expect(mondayOf("2026-07-16")).toBe("2026-07-13"); // Thu
+    expect(mondayOf("2026-07-17")).toBe("2026-07-13"); // Fri
+    expect(mondayOf("2026-07-18")).toBe("2026-07-13"); // Sat
+    expect(mondayOf("2026-07-19")).toBe("2026-07-13"); // Sun → back 6
+  });
+
+  it("crosses a year boundary (Thu 2026-01-01 → Mon 2025-12-29)", () => {
+    expect(mondayOf("2026-01-01")).toBe("2025-12-29");
+    // Sunday of the same week also lands on the prior year's Monday.
+    expect(mondayOf("2026-01-04")).toBe("2025-12-29");
+  });
+
+  it("crosses a month boundary (Sat 2026-08-01 → Mon 2026-07-27)", () => {
+    expect(mondayOf("2026-08-01")).toBe("2026-07-27");
   });
 });
 

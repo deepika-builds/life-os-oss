@@ -4,7 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { getOpenAITools } from "@/lib/voice-context/openai-adapter";
 import { fetchSessionSnapshot, buildSystemInstruction } from "@/lib/voice-context/session-context";
 import { executeTool, isLogMealHandoff, type LogMealHandoff } from "@/lib/voice-context/tool-functions";
-import { localDateString } from "@/lib/date";
+import { VoiceConfirm } from "@/components/voice-confirm";
 
 interface ParsedMeal {
   name: string;
@@ -28,9 +28,7 @@ type SheetState =
   | "listening"
   | "speaking"
   | "confirm"
-  | "processing"
-  | "error"
-  | "success";
+  | "error";
 
 // Eval events are buffered and flushed on a short interval (and on
 // pagehide / unmount) rather than fired one-fetch-per-event. During a
@@ -549,59 +547,6 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, sele
     };
   }, [stopAll]);
 
-  const handleConfirm = async () => {
-    if (pendingMeals.length === 0) {
-      handleCancel();
-      return;
-    }
-    setState("processing");
-    try {
-      const res = await fetch("/api/nutrition/log", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date: selectedDate ?? localDateString(),
-          mealType: pendingMealType,
-          inputMethod: "Voice",
-          items: pendingMeals.map((m) => ({
-            name: m.name,
-            quantity: 1,
-            portionDescription: "1 serving",
-            servingSize: 1,
-            nutrients: {
-              calories: m.calories,
-              protein: m.protein,
-              carbs: m.carbs,
-              fat: m.fat,
-              fiber: m.fiber,
-              saturatedFat: m.saturatedFat,
-              sugar: 0,
-              iron: 0,
-              zinc: 0,
-              magnesium: 0,
-              calcium: 0,
-              b12: 0,
-              vitaminD: 0,
-              folate: 0,
-              potassium: 0,
-              sodium: 0,
-            },
-          })),
-        }),
-      });
-      if (!res.ok) throw new Error("Log failed");
-      setState("success");
-      setTimeout(() => {
-        stopAll();
-        onClose();
-        onMealLogged?.();
-      }, 1200);
-    } catch {
-      setError("Failed to log meal. Try again?");
-      setState("error");
-    }
-  };
-
   const handleCancel = () => {
     stopAll();
     onClose();
@@ -667,73 +612,15 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, sele
         </div>
       )}
 
-      {state === "processing" && (
-        <div className="flex flex-col items-center gap-4 py-6">
-          <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm text-text-subtle">Logging meal…</p>
-        </div>
-      )}
-
       {state === "confirm" && (
-        <div className="flex flex-col gap-4">
-          <div className="bg-surface rounded-2xl p-4">
-            <p className="text-xs text-text-subtle mb-1">Ready to log</p>
-            <p className="text-sm text-text-primary">{pendingMessage}</p>
-            {pendingMeals.length > 0 && (
-              <div className="mt-3 space-y-2">
-                {pendingMeals.map((meal, i) => (
-                  <div key={i} className="flex justify-between text-xs">
-                    <span className="text-text-secondary">{meal.name}</span>
-                    <span className="text-text-subtle tabular-nums">
-                      {meal.calories} cal · {meal.protein}g P
-                    </span>
-                  </div>
-                ))}
-                <div className="border-t border-border pt-2 flex justify-between text-xs font-medium">
-                  <span>Total ({pendingMealType})</span>
-                  <span className="tabular-nums">
-                    {pendingMeals.reduce((s, m) => s + m.calories, 0)} cal ·{" "}
-                    {Math.round(pendingMeals.reduce((s, m) => s + m.protein, 0))}g P
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-          <div className="flex gap-3">
-            <button
-              onClick={handleCancel}
-              className="flex-1 py-3 rounded-2xl border border-border text-sm font-medium text-text-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleConfirm}
-              className="flex-1 py-3 rounded-2xl bg-text-primary text-white text-sm font-medium active:scale-[0.98] transition-transform"
-            >
-              Log Meal
-            </button>
-          </div>
-        </div>
-      )}
-
-      {state === "success" && (
-        <div className="flex flex-col items-center gap-3 py-6">
-          <div className="w-12 h-12 rounded-full bg-status-green/10 flex items-center justify-center">
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#34D399"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-          </div>
-          <p className="text-sm font-medium">Meal logged!</p>
-        </div>
+        <VoiceConfirm
+          message={pendingMessage}
+          meals={pendingMeals}
+          mealType={pendingMealType}
+          selectedDate={selectedDate}
+          onDone={() => { onClose(); onMealLogged?.(); }}
+          onCancel={handleCancel}
+        />
       )}
 
       {state === "error" && (
@@ -741,7 +628,7 @@ export function VoiceSheetOpenAI({ onClose, onMealLogged, onSwitchProvider, sele
           <p className="text-sm text-text-secondary text-center">{error}</p>
           <button
             onClick={handleRetry}
-            className="px-6 py-2.5 rounded-2xl bg-text-primary text-white text-sm font-medium"
+            className="px-6 py-2.5 rounded-2xl bg-accent text-accent-ink text-sm font-medium"
           >
             Try again
           </button>

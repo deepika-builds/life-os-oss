@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { calculateCycleStatus, getPhaseTips } from "@/lib/cycle";
+import { calculateCycleStatus, getPhaseTips, typicalPeriodLength } from "@/lib/cycle";
 import type { CycleEntry, CyclePhase } from "@/lib/cycle";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -227,5 +227,46 @@ describe("getPhaseTips", () => {
 
   it("suggests rest for the Menstrual phase", () => {
     expect(getPhaseTips("Menstrual").wellness.toLowerCase()).toContain("rest");
+  });
+});
+
+// ── typicalPeriodLength ──────────────────────────────────────────────────────
+
+describe("typicalPeriodLength", () => {
+  /** Entries whose only meaningful field is periodLength. */
+  function withLengths(lengths: number[]): CycleEntry[] {
+    return lengths.map((periodLength, i) => entry({ id: `e${i}`, periodLength }));
+  }
+
+  it("returns the median for an odd count of valid lengths", () => {
+    expect(typicalPeriodLength(withLengths([4, 6, 5]))).toBe(5);
+  });
+
+  it("returns the LOWER median for an even count", () => {
+    // sorted [4,5,6,7] → middle pair (5,6) → lower = 5
+    expect(typicalPeriodLength(withLengths([7, 4, 6, 5]))).toBe(5);
+  });
+
+  it("falls back to 5 for an empty entries array", () => {
+    expect(typicalPeriodLength([])).toBe(5);
+  });
+
+  it("falls back to 5 when no length is in the valid [1,14] band", () => {
+    // 0 = unset/open entries, 46 = corrupted-era absurdity
+    expect(typicalPeriodLength(withLengths([0, 0, 46]))).toBe(5);
+  });
+
+  it("excludes 0 and >14 values from the median instead of skewing it", () => {
+    // Only 9 is in [1,14] → 9. A median that failed to exclude would sort
+    // [0,0,9,20], take the lower middle 0, and clamp to 2 — unambiguous pin.
+    expect(typicalPeriodLength(withLengths([0, 0, 20, 9]))).toBe(9);
+  });
+
+  it("clamps a degenerate low median up to 2", () => {
+    expect(typicalPeriodLength(withLengths([1, 1, 1]))).toBe(2);
+  });
+
+  it("clamps a high median down to 10", () => {
+    expect(typicalPeriodLength(withLengths([12, 13, 14]))).toBe(10);
   });
 });

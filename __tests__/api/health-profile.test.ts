@@ -15,6 +15,10 @@ vi.mock("@/lib/notion", () => ({
   createMealLogItem: vi.fn(),
   getTodayNutrition: vi.fn(),
   getNutritionRange: vi.fn(),
+  getPushSubscriptions: vi.fn(),
+  savePushSubscription: vi.fn(),
+  deletePushSubscription: vi.fn(),
+  markNudgesSent: vi.fn(),
 }));
 
 // The Notion adapter performs the health-profile update inline via its own
@@ -44,6 +48,7 @@ const mockProfile: HealthProfile = {
   bodyFatPercent: 20, muscleMass: 45, bmr: 1400, tdee: 1700,
   calorieTarget: 1600, proteinTarget: 120, satFatLimit: 15,
   stepGoal: 10_000, targetWeight: 55, targetBodyFatPercent: 18,
+  expectedMeals: 3,
 };
 
 // ── GET tests ─────────────────────────────────────────────────────────────────

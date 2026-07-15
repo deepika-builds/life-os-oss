@@ -84,7 +84,7 @@ function parseEntry(page: { id: string; properties: Props }): WellnessEntry {
 // ── CRUD ─────────────────────────────────────────────────
 export async function getWellnessEntry(date: string): Promise<WellnessEntry | null> {
   const cacheKey = `wellness:${date}`;
-  const cached = cacheGet<WellnessEntry | null>(cacheKey);
+  const cached = await cacheGet<WellnessEntry | null>(cacheKey);
   if (cached !== null) return cached;
 
   const response = await notion.databases.query({
@@ -98,13 +98,19 @@ export async function getWellnessEntry(date: string): Promise<WellnessEntry | nu
   if (!("properties" in page)) return null;
 
   const entry = parseEntry(page as { id: string; properties: Props });
-  cacheSet(cacheKey, entry, 30_000);
+  await cacheSet(cacheKey, entry, 30_000);
   return entry;
 }
 
+/**
+ * Newest-first wellness entries. KNOWN GAP: single non-paginated Notion query,
+ * so `limit` is effectively capped at Notion's page_size max (~100) — unlike
+ * lib/weight.ts's getWeightEntries cursor loop. Callers asking for more (e.g.
+ * /api/wellness range mode's RANGE_FETCH_LIMIT) silently get the newest ~100.
+ */
 export async function getRecentWellnessEntries(limit = 30): Promise<WellnessEntry[]> {
   const cacheKey = `wellness-recent:${limit}`;
-  const cached = cacheGet<WellnessEntry[]>(cacheKey);
+  const cached = await cacheGet<WellnessEntry[]>(cacheKey);
   if (cached) return cached;
 
   const response = await notion.databases.query({
@@ -119,7 +125,7 @@ export async function getRecentWellnessEntries(limit = 30): Promise<WellnessEntr
     entries.push(parseEntry(page as { id: string; properties: Props }));
   }
 
-  cacheSet(cacheKey, entries, 60_000);
+  await cacheSet(cacheKey, entries, 60_000);
   return entries;
 }
 
@@ -160,7 +166,7 @@ export async function createWellnessEntry(entry: Omit<WellnessEntry, "id">): Pro
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("wellness");
+  await cacheInvalidate("wellness");
   return page.id;
 }
 
@@ -200,7 +206,7 @@ export async function updateWellnessEntry(
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("wellness");
+  await cacheInvalidate("wellness");
 }
 
 // ── Streak Calculation ───────────────────────────────────

@@ -45,6 +45,8 @@ export const analyzeImageSchema = z
   .object({
     image: z.string(),
     mimeType: z.string(),
+    /** "label" reads a nutrition-facts-panel photo; default (absent/"meal") analyzes a plate photo. */
+    kind: z.enum(["meal", "label"]).optional(),
   })
   .passthrough();
 
@@ -80,6 +82,14 @@ export const updateMealSchema = z
     nutrients: nutrientValuesSchema,
   })
   .passthrough();
+
+// GET /api/nutrition/suggest — query params (mealType required, date optional
+// so the query-string ?mealType=Lunch&date=... contract stays honest about
+// what's actually required).
+export const suggestQuerySchema = z.object({
+  mealType: z.enum(["Breakfast", "Lunch", "Dinner", "Snack"]),
+  date: z.string().optional(),
+});
 
 // POST /api/foods
 export const createFoodSchema = z

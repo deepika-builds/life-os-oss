@@ -147,7 +147,7 @@ function LoginForm() {
               <button
                 type="submit"
                 disabled={status === "sending" || !email.trim()}
-                className="w-full bg-text-primary text-white rounded-2xl py-3.5 text-sm font-medium transition-all duration-150 active:scale-[0.98] disabled:opacity-50"
+                className="w-full bg-accent text-accent-ink rounded-2xl py-3.5 text-sm font-medium transition-all duration-150 active:scale-[0.98] disabled:bg-surface disabled:text-text-subtle disabled:cursor-not-allowed"
               >
                 {status === "sending" ? "Sending…" : "Send magic link"}
               </button>

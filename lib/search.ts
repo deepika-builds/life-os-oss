@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AnalyzedFood } from "./types";
+import { ANTHROPIC_MODEL } from "./claude";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
@@ -36,7 +37,7 @@ Respond ONLY with valid JSON in this format:
 
 export async function searchFoods(query: string): Promise<AnalyzedFood[]> {
   const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-20250514",
+    model: ANTHROPIC_MODEL,
     max_tokens: 1024,
     messages: [
       {

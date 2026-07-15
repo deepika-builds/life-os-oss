@@ -1,0 +1,16 @@
+-- Add symptom_log column to cycle_tracker (Track 1b, Task 1).
+-- Idempotent: safe to run multiple times.
+--
+-- Date-stamped symptom history: symptom -> deduped YYYY-MM-DD dates, merge-
+-- written by app/api/cycle's log_daily action alongside the existing
+-- `symptoms` text[] column, which stays the flat per-cycle list it always
+-- was (untouched by this migration). Postgres jsonb has no size cap the way
+-- Notion's rich_text segments do, so no chunking helper is needed here —
+-- the Notion adapter (lib/cycle.ts) is the one that has to split the JSON
+-- string across ≤2000-char rich_text segments (lib/notion-text.ts
+-- splitForRichText).
+--
+-- RLS is table-level and already enabled on cycle_tracker by 0001_init.sql
+-- (cycle_tracker_select/insert/update/delete policies scope every row by
+-- `auth.uid() = user_id`) — a new column needs no additional policy.
+ALTER TABLE public.cycle_tracker ADD COLUMN IF NOT EXISTS symptom_log jsonb;

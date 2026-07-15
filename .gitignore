@@ -40,6 +40,7 @@ yarn-error.log*
 # PWA
 public/sw.js
 public/workbox-*.js
+public/worker-*.js
 
 # typescript
 *.tsbuildinfo
@@ -65,3 +66,7 @@ AGENT.md
 
 # auto-generated agent plans / specs (internal — not for OSS surface)
 docs/superpowers/
+
+# food index — built locally from INDB (no redistribution license); never commit
+data/food-index/index.json
+data/food-index/.cache/

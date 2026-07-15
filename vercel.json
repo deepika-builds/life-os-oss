@@ -1,0 +1,6 @@
+{
+  "crons": [
+    { "path": "/api/cron/nudges", "schedule": "30 9 * * *" },
+    { "path": "/api/cron/nudges", "schedule": "45 14 * * *" }
+  ]
+}

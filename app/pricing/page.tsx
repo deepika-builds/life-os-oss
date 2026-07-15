@@ -67,7 +67,7 @@ export default function PricingPage() {
               <h2 className="font-display text-2xl font-semibold text-text-primary">
                 {PRO.name}
               </h2>
-              <span className="rounded-full bg-text-primary px-2.5 py-1 text-xs font-medium text-white">
+              <span className="rounded-full bg-accent px-2.5 py-1 text-xs font-medium text-accent-ink">
                 Most features
               </span>
             </div>
@@ -87,7 +87,7 @@ export default function PricingPage() {
             <button
               onClick={upgrade}
               disabled={loading}
-              className="mt-7 w-full rounded-2xl bg-text-primary py-3 font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+              className="mt-7 w-full rounded-2xl bg-accent py-3 font-semibold text-accent-ink transition hover:opacity-90 disabled:bg-surface disabled:text-text-subtle disabled:cursor-not-allowed"
             >
               {loading ? "Starting checkout…" : "Upgrade to Pro"}
             </button>

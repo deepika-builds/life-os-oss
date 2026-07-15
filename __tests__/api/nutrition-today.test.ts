@@ -16,6 +16,10 @@ vi.mock("@/lib/notion", () => ({
   createDailyLog: vi.fn(),
   createMealLogItem: vi.fn(),
   getNutritionRange: vi.fn(),
+  getPushSubscriptions: vi.fn(),
+  savePushSubscription: vi.fn(),
+  deletePushSubscription: vi.fn(),
+  markNudgesSent: vi.fn(),
 }));
 
 import { GET } from "@/app/api/nutrition/today/route";
@@ -48,6 +52,7 @@ const fullProfile: HealthProfile = {
   bodyFatPercent: 20, muscleMass: 45, bmr: 1400, tdee: 1700,
   calorieTarget: 1600, proteinTarget: 120, satFatLimit: 15,
   stepGoal: 10_000, targetWeight: 55, targetBodyFatPercent: 18,
+  expectedMeals: 3,
 };
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

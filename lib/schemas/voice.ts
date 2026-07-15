@@ -28,11 +28,3 @@ export const evalLogSchema = z
     ts: z.string().optional(),
   })
   .passthrough();
-
-// POST /api/nutrition/transcribe
-export const transcribeSchema = z
-  .object({
-    audio: z.string(),
-    mimeType: z.string().optional(),
-  })
-  .passthrough();

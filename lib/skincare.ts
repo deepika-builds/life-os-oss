@@ -79,7 +79,7 @@ function parseEntry(page: { id: string; properties: Props }): SkincareEntry {
 // ── CRUD ─────────────────────────────────────────────────
 export async function getSkincareEntry(date: string): Promise<SkincareEntry | null> {
   const cacheKey = `skincare:${date}`;
-  const cached = cacheGet<SkincareEntry | null>(cacheKey);
+  const cached = await cacheGet<SkincareEntry | null>(cacheKey);
   if (cached !== null) return cached;
 
   const response = await notion.databases.query({
@@ -93,13 +93,13 @@ export async function getSkincareEntry(date: string): Promise<SkincareEntry | nu
   if (!("properties" in page)) return null;
 
   const entry = parseEntry(page as { id: string; properties: Props });
-  cacheSet(cacheKey, entry, 30_000);
+  await cacheSet(cacheKey, entry, 30_000);
   return entry;
 }
 
 export async function getRecentSkincareEntries(limit = 31): Promise<SkincareEntry[]> {
   const cacheKey = `skincare-recent:${limit}`;
-  const cached = cacheGet<SkincareEntry[]>(cacheKey);
+  const cached = await cacheGet<SkincareEntry[]>(cacheKey);
   if (cached) return cached;
 
   const response = await notion.databases.query({
@@ -114,7 +114,7 @@ export async function getRecentSkincareEntries(limit = 31): Promise<SkincareEntr
     entries.push(parseEntry(page as { id: string; properties: Props }));
   }
 
-  cacheSet(cacheKey, entries, 60_000);
+  await cacheSet(cacheKey, entries, 60_000);
   return entries;
 }
 
@@ -141,7 +141,7 @@ export async function createSkincareEntry(entry: Omit<SkincareEntry, "id">): Pro
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("skincare");
+  await cacheInvalidate("skincare");
   return page.id;
 }
 
@@ -172,7 +172,7 @@ export async function updateSkincareEntry(
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("skincare");
+  await cacheInvalidate("skincare");
 }
 
 // ── Streak Calculation ───────────────────────────────────

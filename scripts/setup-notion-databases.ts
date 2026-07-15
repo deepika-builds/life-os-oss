@@ -14,7 +14,14 @@ import * as path from "path";
 dotenv.config({ path: ".env.local" });
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
-const PARENT_PAGE_ID = "3267cc6918728066a085ca29b1562d6e";
+// The Notion page all databases are created under. Create an empty page in
+// your workspace, share it with your integration, and put its 32-char id in
+// NOTION_PARENT_PAGE_ID (see .env.example).
+const PARENT_PAGE_ID = process.env.NOTION_PARENT_PAGE_ID ?? "";
+if (!PARENT_PAGE_ID) {
+  console.error("NOTION_PARENT_PAGE_ID is not set — add it to .env.local (the Notion page your databases will live under).");
+  process.exit(1);
+}
 
 // ── Property builder helpers ─────────────────────────────
 
@@ -32,6 +39,9 @@ function select(...options: string[]): any {
 function multiSelect(...options: string[]): any {
   return { multi_select: { options: options.map((name) => ({ name })) } };
 }
+// Files & media property (Track 1b, Task 1) — used by Skin Photos' "Photo"
+// column. No config object needed (unlike select/multiSelect's options).
+function files(): any { return { files: {} }; }
 
 // All 16 nutrient properties (used across Food Library, Meal Log Items, Daily Nutrition Log)
 function nutrientProps(): PropDef {
@@ -251,9 +261,78 @@ const databases: DBDef[] = [
       "Cycle Length (days)": num(),
       "Current Phase": select("Menstrual", "Follicular", "Ovulation", "Luteal"),
       "Symptoms": multiSelect("Cramps", "Bloating", "Headache", "Fatigue", "Breast tenderness", "Acne"),
+      // Date-stamped symptom history (Track 1b): JSON string, chunked across
+      // rich_text segments the same way as Saved Meals' "Items" column (see
+      // lib/notion-text.ts splitForRichText). The "Symptoms" multi-select
+      // above is untouched — this is a separate, additive column.
+      "Symptom Log": richText(),
       "Mood": select("1", "2", "3", "4", "5"),
       "Energy": select("1", "2", "3", "4", "5"),
       "Notes": richText(),
+    },
+  },
+
+  // ─── Phase D (reminders + push) ───────────────────────
+  {
+    name: "Push Subscriptions",
+    envKey: "NOTION_PUSH_SUBSCRIPTIONS_DB",
+    icon: "🔔",
+    properties: {
+      // Title/natural key — a browser mints one endpoint per subscription.
+      "Endpoint": title(),
+      "P256dh": richText(),
+      "Auth": richText(),
+      // Nudge-dedupe state: kinds sent on Sent Date (one-day window). Sent
+      // Kinds is a JSON-array string (see lib/notion.ts markNudgesSent).
+      "Sent Date": richText(),
+      "Sent Kinds": richText(),
+    },
+  },
+
+  // ─── Track 1b (weight log) ─────────────────────────────
+  {
+    name: "Weight Log",
+    envKey: "NOTION_WEIGHT_LOG_DB",
+    icon: "⚖️",
+    properties: {
+      // Generic title (Life-OS convention) set to the date string; "Date" is
+      // the real date-typed property range queries filter on.
+      "Name": title(),
+      "Date": dateProp(),
+      "Weight (kg)": num(),
+    },
+  },
+
+  // ─── Track 1b (saved meals / combos) ────────────────────
+  {
+    name: "Saved Meals",
+    envKey: "NOTION_SAVED_MEALS_DB",
+    icon: "🍱",
+    properties: {
+      // Title = the combo's display name (no natural upsert key — every save
+      // is a new row). Items is a JSON-array string, chunked across multiple
+      // rich_text segments when it exceeds Notion's 2000-char-per-segment
+      // cap (see lib/saved-meals.ts splitForRichText).
+      "Name": title(),
+      "Items": richText(),
+    },
+  },
+
+  // ─── Track 1b (skin progress photos) ────────────────────
+  {
+    name: "Skin Photos",
+    envKey: "NOTION_SKIN_PHOTOS_DB",
+    icon: "📸",
+    properties: {
+      // Generic title (Life-OS convention) set to the date string, same
+      // pattern as Weight Log's "Name"; "Date" is the real date-typed
+      // property getSkinPhotos sorts on.
+      "Name": title(),
+      "Date": dateProp(),
+      // The blob itself — written via the file_uploads orchestration
+      // (lib/skin-photos.ts), not a direct property write like every other
+      // column in this script.
+      "Photo": files(),
     },
   },
 ];
@@ -330,7 +409,7 @@ async function main() {
   // Add relations to Meal Plans (→ Food Library) and Grocery List (→ Meal Plans)
   // These are Phase 2 so we skip relation setup for now
 
-  console.log("\n✓ All 13 databases created!\n");
+  console.log("\n✓ All 16 databases created!\n");
 
   // Update .env.local with database IDs
   const envPath = path.resolve(".env.local");
@@ -341,6 +420,8 @@ async function main() {
     NOTION_MEAL_LOG_ITEMS_DB: dbIds["NOTION_MEAL_LOG_ITEMS_DB"],
     NOTION_DAILY_NUTRITION_LOG_DB: dbIds["NOTION_DAILY_NUTRITION_LOG_DB"],
     NOTION_HEALTH_PROFILE_DB: dbIds["NOTION_HEALTH_PROFILE_DB"],
+    NOTION_PUSH_SUBSCRIPTIONS_DB: dbIds["NOTION_PUSH_SUBSCRIPTIONS_DB"],
+    NOTION_WEIGHT_LOG_DB: dbIds["NOTION_WEIGHT_LOG_DB"],
   };
 
   for (const [key, value] of Object.entries(envUpdates)) {

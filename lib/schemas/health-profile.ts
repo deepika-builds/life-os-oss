@@ -19,5 +19,12 @@ export const healthProfilePatchSchema = z
     stepGoal: z.number().optional(),
     targetWeight: z.number().optional(),
     targetBodyFatPercent: z.number().optional(),
+    expectedMeals: z.number().optional(),
+    // Profile / identity (Plan 6).
+    name: z.string().optional(),
+    dietPattern: z.string().optional(),
+    cuisines: z.array(z.string()).optional(),
+    avoidFoods: z.array(z.string()).optional(),
+    units: z.enum(["metric", "imperial"]).optional(),
   })
   .passthrough();

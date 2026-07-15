@@ -16,10 +16,13 @@ import {
   getFoodLibrary,
   createFoodItem,
   createDailyLog,
-  createMealLogItem,
   getTodayNutrition,
   getNutritionRange,
   getHealthProfile,
+  getPushSubscriptions,
+  savePushSubscription,
+  deletePushSubscription,
+  markNudgesSent,
 } from "../notion";
 import { cacheInvalidate } from "../cache";
 import { NUTRIENT_KEYS } from "../constants";
@@ -28,6 +31,7 @@ import {
   getCycleEntries,
   createCycleEntry,
   updateCycleEntry,
+  deleteCycleEntry,
 } from "../cycle";
 import {
   getWellnessEntry,
@@ -46,6 +50,23 @@ import {
   getWeekFitness,
   createOrUpdateFitness,
 } from "../fitness";
+import {
+  getWeightEntries,
+  upsertWeightEntry,
+  isWeightLogConfigured as isWeightLogConfiguredSync,
+} from "../weight";
+import {
+  getSavedMeals,
+  createSavedMeal,
+  deleteSavedMeal,
+  isSavedMealsConfigured as isSavedMealsConfiguredSync,
+} from "../saved-meals";
+import {
+  uploadSkinPhoto,
+  getSkinPhotos,
+  deleteSkinPhoto,
+  isSkinPhotosConfigured as isSkinPhotosConfiguredSync,
+} from "../skin-photos";
 import type { StorageAdapter } from "./index";
 
 // ── Property-name mapping for the inline writes below ───────────────────────
@@ -92,6 +113,25 @@ const HEALTH_PROFILE_PROP_NAMES: Record<string, string> = {
   stepGoal: "Step Goal",
   targetWeight: "Target Weight (kg)",
   targetBodyFatPercent: "Target Body Fat %",
+  expectedMeals: "Expected Meals",
+};
+
+// Profile / identity fields written as Notion rich-text (Plan 6). Kept separate
+// from the numeric map above because the write path differs (rich_text vs
+// number). Reads happen in lib/notion.ts getHealthProfile via getText/getList.
+// NOTE: `name` is NOT here — "Name" is the Health Profile DB's *title* property
+// (Life-OS convention: every DB's title column is "Name"), and Notion rejects a
+// rich_text write to a title property. It's written via the title path below.
+const HEALTH_PROFILE_TEXT_PROP_NAMES: Record<string, string> = {
+  dietPattern: "Diet Pattern",
+  units: "Units",
+};
+
+// String-array profile fields. No multi-select helper exists, so these are
+// stored comma-joined in a single rich-text property (read back via getList).
+const HEALTH_PROFILE_LIST_PROP_NAMES: Record<string, string> = {
+  cuisines: "Cuisines",
+  avoidFoods: "Avoid Foods",
 };
 
 // Module-level Notion client for the inline writes (same construction as
@@ -111,7 +151,6 @@ export function createNotionAdapter(): StorageAdapter {
 
     // ── Nutrition: daily logs ──────────────────────────────
     createDailyLog,
-    createMealLogItem,
     getTodayNutrition,
     getNutritionRange,
 
@@ -119,7 +158,7 @@ export function createNotionAdapter(): StorageAdapter {
     // former app/api/nutrition/log/[id] DELETE handler exactly.
     async deleteDailyLog(id: string): Promise<void> {
       await notion.pages.update({ page_id: id, archived: true });
-      cacheInvalidate("nutrition:");
+      await cacheInvalidate("nutrition:");
     },
 
     // Overwrite only the nutrient number-properties of a logged meal. Mirrors
@@ -128,19 +167,21 @@ export function createNotionAdapter(): StorageAdapter {
       id: string,
       nutrients: NutrientValues
     ): Promise<void> {
-      const properties: Record<string, unknown> = {};
+      const properties: Record<string, { number: number }> = {};
       for (const key of NUTRIENT_KEYS) {
-        const propName = NUTRIENT_PROP_NAMES[key];
-        properties[propName] = {
-          number:
-            (nutrients as unknown as Record<string, number>)[key] ?? 0,
-        };
+        const value = (nutrients as unknown as Record<string, number | undefined>)[key];
+        // Mirror the create path (nutrientProperties in lib/notion.ts): skip
+        // undefined keys rather than coalescing them to 0. Notion rejects
+        // `{ number: undefined }` with a validation_error, and a quantity-edit
+        // PATCH must not re-write zeros for micros the create path stripped.
+        if (value === undefined) continue;
+        properties[NUTRIENT_PROP_NAMES[key]] = { number: value };
       }
       await notion.pages.update({
         page_id: id,
         properties: properties as Record<string, never>,
       });
-      cacheInvalidate("nutrition:");
+      await cacheInvalidate("nutrition:");
     },
 
     // ── Health Profile ─────────────────────────────────────
@@ -152,8 +193,14 @@ export function createNotionAdapter(): StorageAdapter {
       id: string,
       updates: Partial<Omit<HealthProfile, "id">>
     ): Promise<void> {
-      const u = updates as Record<string, number | undefined>;
-      const properties: Record<string, { number: number }> = {};
+      const u = updates as Record<string, unknown>;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const properties: Record<string, any> = {};
+      // Display name → the DB's "Name" title property (not rich_text).
+      if (u.name !== undefined) {
+        properties["Name"] = { title: [{ text: { content: String(u.name ?? "") } }] };
+      }
+      // Numeric fields → Notion number properties.
       for (const [jsKey, notionKey] of Object.entries(
         HEALTH_PROFILE_PROP_NAMES
       )) {
@@ -161,14 +208,39 @@ export function createNotionAdapter(): StorageAdapter {
           properties[notionKey] = { number: u[jsKey] as number };
         }
       }
-      await notion.pages.update({ page_id: id, properties });
-      cacheInvalidate("health-profile");
+      // Free-string profile fields → rich-text.
+      for (const [jsKey, notionKey] of Object.entries(
+        HEALTH_PROFILE_TEXT_PROP_NAMES
+      )) {
+        if (u[jsKey] !== undefined) {
+          properties[notionKey] = {
+            rich_text: [{ text: { content: String(u[jsKey] ?? "") } }],
+          };
+        }
+      }
+      // String-array fields → comma-joined rich-text (no multi-select helper).
+      for (const [jsKey, notionKey] of Object.entries(
+        HEALTH_PROFILE_LIST_PROP_NAMES
+      )) {
+        if (u[jsKey] !== undefined) {
+          const arr = (u[jsKey] as string[]) ?? [];
+          properties[notionKey] = {
+            rich_text: [{ text: { content: arr.join(", ") } }],
+          };
+        }
+      }
+      await notion.pages.update({
+        page_id: id,
+        properties: properties as Record<string, never>,
+      });
+      await cacheInvalidate("health-profile");
     },
 
     // ── Cycle ──────────────────────────────────────────────
     getCycleEntries,
     createCycleEntry,
     updateCycleEntry,
+    deleteCycleEntry,
 
     // ── Wellness ───────────────────────────────────────────
     getWellnessEntry,
@@ -186,5 +258,34 @@ export function createNotionAdapter(): StorageAdapter {
     getTodayFitness,
     getWeekFitness,
     createOrUpdateFitness,
+
+    // ── Push Subscriptions ───────────────────────────────────
+    getPushSubscriptions,
+    savePushSubscription,
+    deletePushSubscription,
+    markNudgesSent,
+
+    // ── Weight log ───────────────────────────────────────────
+    getWeightEntries,
+    upsertWeightEntry,
+    async isWeightLogConfigured(): Promise<boolean> {
+      return isWeightLogConfiguredSync();
+    },
+
+    // ── Saved Meals (combos) ──────────────────────────────────
+    getSavedMeals,
+    createSavedMeal,
+    deleteSavedMeal,
+    async isSavedMealsConfigured(): Promise<boolean> {
+      return isSavedMealsConfiguredSync();
+    },
+
+    // ── Skin photos ──────────────────────────────────────────
+    uploadSkinPhoto,
+    getSkinPhotos,
+    deleteSkinPhoto,
+    async isSkinPhotosConfigured(): Promise<boolean> {
+      return isSkinPhotosConfiguredSync();
+    },
   };
 }

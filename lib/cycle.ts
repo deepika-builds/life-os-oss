@@ -1,6 +1,7 @@
-import { Client } from "@notionhq/client";
+import { Client, APIErrorCode, APIResponseError } from "@notionhq/client";
 import { cacheGet, cacheSet, cacheInvalidate } from "./cache";
 import { localDateString } from "./date";
+import { splitForRichText } from "./notion-text";
 
 const notion = new Client({ auth: process.env.NOTION_TOKEN });
 const DB_ID = process.env.NOTION_CYCLE_TRACKER_DB!;
@@ -17,6 +18,16 @@ export interface CycleEntry {
   cycleLength: number;
   currentPhase: CyclePhase | "";
   symptoms: string[];
+  /**
+   * Date-stamped symptom history: symptom → deduped `YYYY-MM-DD` dates it was
+   * logged on. Optional — legacy entries (and self-host DBs predating this
+   * column) lack it entirely; absence is NOT the same as `{}` in storage, but
+   * callers should treat both the same way (no dated history yet). Rides a
+   * separate "Symptom Log" Notion rich_text column / `symptom_log` jsonb
+   * column; the `symptoms` multi-select/text[] above stays a flat per-cycle
+   * list, untouched by this field.
+   */
+  symptomLog?: Record<string, string[]>;
   notes: string;
 }
 
@@ -70,6 +81,32 @@ function getMultiSelect(props: Props, name: string): string[] {
   return [];
 }
 
+/**
+ * Parses the "Symptom Log" rich_text column into `symptomLog`. Mirrors
+ * parseSavedMeal's tolerance (lib/saved-meals.ts): empty column, malformed
+ * JSON, or a value whose shape isn't `Record<string, string[]>` all parse to
+ * `undefined` (absent) rather than throwing — one corrupt/legacy row can't
+ * take down the whole read. The shape check is whole-object: any offending
+ * key rejects the entire parsed value rather than silently dropping just
+ * that key, so a partially-corrupt blob doesn't masquerade as a smaller
+ * valid one.
+ */
+function getSymptomLog(props: Props, name: string): Record<string, string[]> | undefined {
+  const raw = getText(props, name);
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  for (const value of Object.values(parsed as Record<string, unknown>)) {
+    if (!Array.isArray(value) || !value.every((d) => typeof d === "string")) return undefined;
+  }
+  return parsed as Record<string, string[]>;
+}
+
 function parseEntry(page: { id: string; properties: Props }): CycleEntry {
   const p = page.properties;
   return {
@@ -81,6 +118,7 @@ function parseEntry(page: { id: string; properties: Props }): CycleEntry {
     cycleLength: getNumber(p, "Cycle Length (days)"),
     currentPhase: getSelect(p, "Current Phase") as CyclePhase | "",
     symptoms: getMultiSelect(p, "Symptoms"),
+    symptomLog: getSymptomLog(p, "Symptom Log"),
     notes: getText(p, "Notes"),
   };
 }
@@ -88,7 +126,7 @@ function parseEntry(page: { id: string; properties: Props }): CycleEntry {
 // ── CRUD ─────────────────────────────────────────────────
 export async function getCycleEntries(limit = 10): Promise<CycleEntry[]> {
   const cacheKey = `cycle-entries:${limit}`;
-  const cached = cacheGet<CycleEntry[]>(cacheKey);
+  const cached = await cacheGet<CycleEntry[]>(cacheKey);
   if (cached) return cached;
 
   const response = await notion.databases.query({
@@ -103,7 +141,7 @@ export async function getCycleEntries(limit = 10): Promise<CycleEntry[]> {
     entries.push(parseEntry(page as { id: string; properties: Props }));
   }
 
-  cacheSet(cacheKey, entries, 60_000);
+  await cacheSet(cacheKey, entries, 60_000);
   return entries;
 }
 
@@ -134,16 +172,56 @@ export async function createCycleEntry(entry: Omit<CycleEntry, "id">): Promise<s
     properties: properties as Record<string, never>,
   });
 
-  cacheInvalidate("cycle-");
+  await cacheInvalidate("cycle-");
   return page.id;
+}
+
+const SYMPTOM_LOG_PROPERTY = "Symptom Log";
+
+/** Builds the "Symptom Log" rich_text property payload: JSON, chunked (see splitForRichText). */
+function symptomLogProperty(log: Record<string, string[]>): { rich_text: { text: { content: string } }[] } {
+  return {
+    rich_text: splitForRichText(JSON.stringify(log)).map((chunk) => ({ text: { content: chunk } })),
+  };
+}
+
+/**
+ * True iff `error` is the Notion validation_error a self-host DB throws when
+ * `pages.update` is asked to write a property name absent from that
+ * database's schema — the case a DB created before this feature shipped hits
+ * for `propertyName`. Notion's message for this specific failure has the
+ * shape `"<Name> is not a property that exists."`; matched narrowly (error
+ * code + message mentions both the property name and that exact phrase) so a
+ * genuine validation bug in the payload (e.g. a malformed date) still
+ * surfaces as a real error instead of being swallowed.
+ */
+function isUnknownPropertyError(error: unknown, propertyName: string): boolean {
+  if (!APIResponseError.isAPIResponseError(error)) return false;
+  if (error.code !== APIErrorCode.ValidationError) return false;
+  // Brittleness accepted: the English-substring match breaks if Notion ever
+  // rewords this message — but it fails LOUD (the degrade retry stops firing
+  // and the original error propagates), and the ValidationError enum gate
+  // above is the stable, contract-level part of the check.
+  return (
+    error.message.includes(propertyName) &&
+    error.message.includes("is not a property that exists")
+  );
 }
 
 export async function updateCycleEntry(
   pageId: string,
-  updates: Partial<Pick<CycleEntry, "periodEnd" | "periodLength" | "cycleLength" | "currentPhase" | "symptoms" | "notes">>
+  updates: Partial<
+    Pick<
+      CycleEntry,
+      "periodStart" | "periodEnd" | "periodLength" | "cycleLength" | "currentPhase" | "symptoms" | "symptomLog" | "notes"
+    >
+  >
 ): Promise<void> {
   const properties: Record<string, unknown> = {};
 
+  if (updates.periodStart !== undefined) {
+    properties["Period Start"] = { date: { start: updates.periodStart } };
+  }
   if (updates.periodEnd !== undefined) {
     properties["Period End"] = { date: { start: updates.periodEnd } };
   }
@@ -159,16 +237,63 @@ export async function updateCycleEntry(
   if (updates.symptoms !== undefined) {
     properties["Symptoms"] = { multi_select: updates.symptoms.map((s) => ({ name: s })) };
   }
+  if (updates.symptomLog !== undefined) {
+    properties[SYMPTOM_LOG_PROPERTY] = symptomLogProperty(updates.symptomLog);
+  }
   if (updates.notes !== undefined) {
     properties["Notes"] = { rich_text: [{ text: { content: updates.notes } }] };
   }
 
-  await notion.pages.update({
-    page_id: pageId,
-    properties: properties as Record<string, never>,
-  });
+  try {
+    await notion.pages.update({
+      page_id: pageId,
+      properties: properties as Record<string, never>,
+    });
+  } catch (error) {
+    // Unknown-column degrade: a self-host Notion DB that predates this
+    // feature (see scripts/setup-notion-databases.ts) has no "Symptom Log"
+    // column, and Notion rejects the whole update when any one property is
+    // unrecognized. The symptomLog portion must never take the primary write
+    // (Symptoms, dates, phase, ...) down with it, so on that specific
+    // failure, retry once with just that property dropped.
+    if (updates.symptomLog !== undefined && isUnknownPropertyError(error, SYMPTOM_LOG_PROPERTY)) {
+      const rest = { ...properties };
+      delete rest[SYMPTOM_LOG_PROPERTY];
+      await notion.pages.update({
+        page_id: pageId,
+        properties: rest as Record<string, never>,
+      });
+    } else {
+      throw error;
+    }
+  }
 
-  cacheInvalidate("cycle-");
+  await cacheInvalidate("cycle-");
+}
+
+/** Archives (soft-deletes) a cycle entry by id. */
+export async function deleteCycleEntry(pageId: string): Promise<void> {
+  await notion.pages.update({ page_id: pageId, archived: true });
+  await cacheInvalidate("cycle-");
+}
+
+/**
+ * The user's typical bleed length, from her own logged history: the median of
+ * periodLength values in [1, 14] — excludes 0 (unset/open entries) and >14
+ * (corrupted-era absurdities). Even count → the LOWER median: with the tiny
+ * samples involved a conservative (shorter) estimate is the safer auto-close.
+ * No valid values at all → 5, a typical bleed. The result is clamped to
+ * [2, 10] so even a fringe-but-valid history can't yield a degenerate
+ * estimate. Pure — used by the period_started auto-close guard.
+ */
+export function typicalPeriodLength(entries: CycleEntry[]): number {
+  const valid = entries
+    .map((e) => e.periodLength)
+    .filter((n) => n >= 1 && n <= 14)
+    .sort((a, b) => a - b);
+  if (valid.length === 0) return 5;
+  const median = valid[Math.floor((valid.length - 1) / 2)]; // even count → lower middle
+  return Math.min(10, Math.max(2, median));
 }
 
 // ── Phase Calculation ────────────────────────────────────

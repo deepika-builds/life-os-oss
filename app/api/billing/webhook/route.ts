@@ -5,9 +5,10 @@ import { createServiceSupabase } from "@/lib/supabase/service";
 // POST /api/billing/webhook — Razorpay subscription lifecycle events.
 //
 // This route is PUBLIC (no Supabase session) — Razorpay's servers call it — so
-// it authenticates by HMAC signature verification against the raw body. It must
-// be added to middleware's PUBLIC_API_PREFIXES so the session gate doesn't 401
-// it in hosted mode. Writes use the service-role client (no user session here).
+// it authenticates by HMAC signature verification against the raw body. It's
+// listed in middleware's SELF_AUTHENTICATING_API_PREFIXES so the session gate
+// doesn't 401 it in hosted mode. Writes use the service-role client (no user
+// session here).
 //
 // Configure the endpoint + secret in the Razorpay dashboard; set
 // RAZORPAY_WEBHOOK_SECRET to match.

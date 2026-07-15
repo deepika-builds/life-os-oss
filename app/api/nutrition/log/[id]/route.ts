@@ -10,8 +10,8 @@ import { updateMealSchema } from "@/lib/schemas/nutrition";
 // of relying on a prefix call that missed `nutrition-range:` keys. This drops
 // both `nutrition:<date>` snapshots and `nutrition-range:<start>:<end>` windows
 // while leaving unrelated caches (food-library, health-profile, …) intact.
-function invalidateNutritionCaches(): void {
-  cacheInvalidateMatch(
+async function invalidateNutritionCaches(): Promise<void> {
+  await cacheInvalidateMatch(
     (key) => key.startsWith("nutrition:") || key.startsWith("nutrition-range:")
   );
 }
@@ -25,7 +25,7 @@ export async function DELETE(
     const { id } = await params;
     const storage = await getRequestStorage();
     await storage.deleteDailyLog(id);
-    invalidateNutritionCaches();
+    await invalidateNutritionCaches();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Delete meal error:", error);
@@ -53,7 +53,7 @@ export async function PATCH(
     const storage = await getRequestStorage();
     await storage.updateDailyLogNutrients(id, body.nutrients);
 
-    invalidateNutritionCaches();
+    await invalidateNutritionCaches();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Update meal error:", error);

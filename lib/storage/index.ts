@@ -18,11 +18,15 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  AnalyzedFood,
   FoodItem,
   DailyNutritionLog,
-  MealLogItem,
   HealthProfile,
   NutrientValues,
+  PushSubscriptionRecord,
+  SavedMeal,
+  SkinPhoto,
+  WeightEntry,
 } from "../types";
 import type { CycleEntry } from "../cycle";
 import type { WellnessEntry } from "../wellness";
@@ -59,9 +63,6 @@ export interface StorageAdapter {
   // ── Nutrition: daily logs ──────────────────────────────────
   createDailyLog(
     log: Omit<DailyNutritionLog, "id" | "items">
-  ): Promise<string>;
-  createMealLogItem(
-    item: Omit<MealLogItem, "id" | "foodItem">
   ): Promise<string>;
   getTodayNutrition(date: string): Promise<DailyNutritionLog[]>;
   getNutritionRange(
@@ -103,15 +104,25 @@ export interface StorageAdapter {
     updates: Partial<
       Pick<
         CycleEntry,
+        | "periodStart"
         | "periodEnd"
         | "periodLength"
         | "cycleLength"
         | "currentPhase"
         | "symptoms"
+        | "symptomLog"
         | "notes"
       >
     >
   ): Promise<void>;
+  /**
+   * Deletes a cycle entry by id — archives the page on Notion, hard-deletes
+   * the row on Supabase (mirrors {@link deleteSavedMeal}'s comment). Callers
+   * (the history editor) are responsible for recomputing neighbouring
+   * entries' `cycleLength` before/after this call — this method only removes
+   * the target row.
+   */
+  deleteCycleEntry(id: string): Promise<void>;
 
   // ── Wellness ───────────────────────────────────────────────
   getWellnessEntry(date: string): Promise<WellnessEntry | null>;
@@ -135,6 +146,116 @@ export interface StorageAdapter {
   getTodayFitness(date: string): Promise<FitnessEntry | null>;
   getWeekFitness(startDate: string): Promise<FitnessEntry[]>;
   createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Promise<string>;
+
+  // ── Push Subscriptions ───────────────────────────────────────
+  /**
+   * All saved push subscriptions. Backends that have no optional push config
+   * (self-host without `NOTION_PUSH_SUBSCRIPTIONS_DB`) return `[]` rather than
+   * throwing, so read paths (e.g. a nudge cron) degrade gracefully.
+   */
+  getPushSubscriptions(): Promise<PushSubscriptionRecord[]>;
+  /**
+   * Upsert by `endpoint` (the natural key — a browser mints one endpoint per
+   * subscription and keeps reusing it). Returns the record's id. Throws a
+   * clear "not configured" error when the backend has no push storage set up;
+   * callers map that to a 503.
+   */
+  savePushSubscription(
+    sub: Omit<PushSubscriptionRecord, "id" | "createdAt" | "sentDate" | "sentKinds">
+  ): Promise<string>;
+  deletePushSubscription(endpoint: string): Promise<void>;
+  /** Overwrites `sentDate`/`sentKinds` wholesale (not a merge). */
+  markNudgesSent(id: string, date: string, kinds: string[]): Promise<void>;
+
+  // ── Weight log ─────────────────────────────────────────────
+  /**
+   * Dated weight entries within [startDate, endDate] inclusive, oldest first.
+   * Backends without a configured weight store (self-host without
+   * `NOTION_WEIGHT_LOG_DB`) return `[]` rather than throwing — mirrors the
+   * push-subscriptions read convention above.
+   */
+  getWeightEntries(startDate: string, endDate: string): Promise<WeightEntry[]>;
+  /**
+   * Insert-or-overwrite the entry for `date` (one measurement per day).
+   * Throws a clear "not configured" error when the backend has no weight
+   * store set up (mirrors `savePushSubscription`'s convention exactly, incl.
+   * the "not configured" substring routes match on); callers map that to
+   * `{ configured: false }`.
+   */
+  upsertWeightEntry(date: string, weightKg: number): Promise<void>;
+  /**
+   * Whether this backend has a weight store set up at all — Notion self-host
+   * without `NOTION_WEIGHT_LOG_DB` returns `false`; Supabase (hosted) always
+   * returns `true` since `weight_entries` ships with the base schema. GET
+   * uses this (rather than an empty-entries heuristic, which can't tell "not
+   * configured" from "configured but no data yet") to report `configured`;
+   * POST still derives its own `configured` from the write outcome (belt and
+   * suspenders — the flag there must reflect what actually happened).
+   */
+  isWeightLogConfigured(): Promise<boolean>;
+
+  // ── Saved Meals (combos) ─────────────────────────────────────
+  /**
+   * All saved combos, newest first. Backends without a configured saved-meals
+   * store (self-host without `NOTION_SAVED_MEALS_DB`) return `[]` rather than
+   * throwing — mirrors the weight-log/push-subscriptions read convention
+   * above.
+   */
+  getSavedMeals(): Promise<SavedMeal[]>;
+  /**
+   * Creates a new saved combo (every save is a new row — there's no natural
+   * upsert key like Weight's date or Push's endpoint). Returns the new
+   * record's id. Throws a clear "not configured" error when the backend has
+   * no saved-meals store set up (mirrors `upsertWeightEntry`'s convention
+   * exactly, incl. the "not configured" substring routes match on); callers
+   * map that to `{ configured: false }`.
+   */
+  createSavedMeal(name: string, items: AnalyzedFood[]): Promise<string>;
+  /** Archives (soft-deletes) a saved combo by id. */
+  deleteSavedMeal(id: string): Promise<void>;
+  /**
+   * Whether this backend has a saved-meals store set up at all — Notion
+   * self-host without `NOTION_SAVED_MEALS_DB` returns `false`; Supabase
+   * (hosted) always returns `true` since `saved_meals` ships with the base
+   * schema (mirrors `isWeightLogConfigured`).
+   */
+  isSavedMealsConfigured(): Promise<boolean>;
+
+  // ── Skin photos ────────────────────────────────────────────
+  /**
+   * Uploads a photo blob and returns the new record's id — the app's first
+   * blob write. Notion: a three-step file_uploads orchestration (see
+   * lib/skin-photos.ts). Supabase: `storage.upload` to
+   * `${uid}/${id}.jpg` + an insert into `skin_photos`. Throws a clear "not
+   * configured" error when the backend has no skin-photos store set up
+   * (mirrors `upsertWeightEntry`'s convention exactly, incl. the "not
+   * configured" substring routes match on); callers map that to
+   * `{ configured: false }`.
+   */
+  uploadSkinPhoto(date: string, base64: string, mimeType: string): Promise<string>;
+  /**
+   * All skin photos, newest first, capped at `limit`. Backends without a
+   * configured skin-photos store (self-host without `NOTION_SKIN_PHOTOS_DB`)
+   * return `[]` rather than throwing — mirrors the weight-log/saved-meals
+   * read convention above. NEVER cached by callers — every `url` is a
+   * short-lived signed link (~1h), so route handlers must not slap the usual
+   * 60s TTL on this read (see lib/skin-photos.ts's module header for the
+   * full deviation rationale).
+   */
+  getSkinPhotos(limit?: number): Promise<SkinPhoto[]>;
+  /**
+   * Deletes a skin photo by id — archives the page on Notion (the blob
+   * follows the page), removes both the Storage object and the row on
+   * Supabase.
+   */
+  deleteSkinPhoto(id: string): Promise<void>;
+  /**
+   * Whether this backend has a skin-photos store set up at all — Notion
+   * self-host without `NOTION_SKIN_PHOTOS_DB` returns `false`; Supabase
+   * (hosted) always returns `true` since `skin_photos` + the `skin-photos`
+   * bucket ship with the base schema (mirrors `isWeightLogConfigured`).
+   */
+  isSkinPhotosConfigured(): Promise<boolean>;
 }
 
 // ── Adapter factories ──────────────────────────────────────────────────────

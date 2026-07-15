@@ -2,6 +2,12 @@ import withPWAInit from "@ducanh2912/next-pwa";
 const withPWA = withPWAInit({
   dest: "public", register: true, skipWaiting: true,
   disable: process.env.NODE_ENV === "development",
+  // Picks up worker/index.js (push + notificationclick handlers) and
+  // importScripts's it into the generated public/sw.js. "worker" is already
+  // this option's default (verified against the installed
+  // @ducanh2912/next-pwa@10.2.9's dist/index.d.ts) — set explicitly so the
+  // convention doesn't silently depend on that default.
+  customWorkerSrc: "worker",
 });
 
 const securityHeaders = [

@@ -1,8 +1,61 @@
-@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Design tokens. RGB triplets so Tailwind opacity modifiers work.
+   Kept OUTSIDE @layer: Tailwind v3 tree-shakes custom styles inside @layer
+   blocks against the content scan, and no scanned file renders a `dark`
+   class yet — top-level rules pass through the build untouched. */
+:root {
+  --bg: 255 255 255;
+  --surface: 245 245 245;
+  --elevated: 255 255 255;
+  --ink: 10 10 10;
+  --text-2: 64 64 64;
+  --text-3: 138 138 138;
+  --border: 232 232 232;
+  --accent: 10 10 10;
+  --accent-ink: 255 255 255;
+  --good: 22 163 74;
+  --good-tint: 232 247 238;
+  --warn: 251 191 36;
+  --danger: 220 38 38;
+  --phase-menstrual: 239 68 68;
+  --phase-menstrual-tint: 252 165 165;
+  --phase-follicular: 34 197 94;
+  --phase-follicular-tint: 187 247 208;
+  --phase-ovulation: 245 158 11;
+  --phase-ovulation-tint: 253 230 138;
+  --phase-luteal: 139 92 246;
+  --phase-luteal-tint: 221 214 254;
+}
+
+/* Dark — warm near-black, luminous status/phase. Token swap only; never per-component overrides. */
+.dark {
+  --bg: 10 10 10;
+  --surface: 22 22 22;
+  --elevated: 28 28 28;
+  --ink: 245 245 245;
+  --text-2: 163 163 163;
+  --text-3: 107 107 107;
+  --border: 38 38 38;
+  --accent: 245 245 245;
+  --accent-ink: 10 10 10;
+  --good: 74 222 128;
+  --good-tint: 16 48 28;
+  --warn: 252 211 77;
+  --danger: 248 113 113;
+  --phase-menstrual: 248 113 113;
+  --phase-menstrual-tint: 69 26 26;
+  --phase-follicular: 74 222 128;
+  --phase-follicular-tint: 20 51 31;
+  --phase-ovulation: 251 191 36;
+  --phase-ovulation-tint: 66 50 10;
+  --phase-luteal: 167 139 250;
+  --phase-luteal-tint: 46 36 80;
+}
 
 @layer base {
   body {
@@ -17,5 +70,12 @@
   }
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
+  }
+  /* Caps label */
+  .caps-label {
+    @apply text-[11px] font-medium uppercase tracking-[0.12em] text-text-subtle;
+  }
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 }

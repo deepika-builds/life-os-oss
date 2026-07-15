@@ -21,13 +21,18 @@
 // Field mapping mirrors the Drizzle schema (snake_case DB columns) back to the
 // camelCase domain types from the `lib/` feature modules.
 
+import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  AnalyzedFood,
   FoodItem,
   DailyNutritionLog,
-  MealLogItem,
   HealthProfile,
   NutrientValues,
+  PushSubscriptionRecord,
+  SavedMeal,
+  SkinPhoto,
+  WeightEntry,
 } from "../types";
 import type { CycleEntry, CyclePhase } from "../cycle";
 import type { WellnessEntry, MoodScore, MoodTag, MeditationType } from "../wellness";
@@ -86,6 +91,12 @@ interface HealthProfileRow {
   step_goal: number | null;
   target_weight: number | string | null;
   target_body_fat_percent: number | string | null;
+  expected_meals: number | null;
+  name: string | null;
+  diet_pattern: string | null;
+  cuisines: string[] | null;
+  avoid_foods: string[] | null;
+  units: string | null;
 }
 
 interface CycleRow {
@@ -97,6 +108,10 @@ interface CycleRow {
   cycle_length: number | null;
   current_phase: string | null;
   symptoms: string[] | null;
+  // jsonb passthrough — Postgres returns the stored JSON value as-is via
+  // PostgREST (no JSON.parse needed, unlike the Notion adapter's chunked
+  // rich_text encoding). `null` for rows written before this column existed.
+  symptom_log: Record<string, string[]> | null;
   notes: string | null;
 }
 
@@ -136,6 +151,45 @@ interface FitnessRow {
   stand_ring_percent: number | string | null;
   vo2_max: number | string | null;
 }
+
+interface PushSubscriptionRow {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  created_at: string;
+  sent_date: string | null;
+  sent_kinds: string[] | null;
+}
+
+interface WeightRow {
+  id: string;
+  date: string;
+  weight_kg: number | string;
+}
+
+interface SavedMealRow {
+  id: string;
+  name: string;
+  // jsonb passthrough — Postgres returns the stored JSON value as-is via
+  // PostgREST, so this is already an AnalyzedFood[] shape (not a string to
+  // JSON.parse, unlike the Notion adapter's chunked rich_text encoding).
+  items: AnalyzedFood[];
+}
+
+interface SkinPhotoRow {
+  id: string;
+  date: string;
+  // Path within the `skin-photos` bucket, `${user_id}/${id}.jpg` — never the
+  // URL itself (URLs are minted fresh per read via createSignedUrl; storing
+  // one would go stale within ~1h).
+  storage_path: string;
+}
+
+// Private bucket created by migration 0008_skin_photos.sql.
+const SKIN_PHOTOS_BUCKET = "skin-photos";
+// Matches the Notion adapter's ~1h expiring URL (see lib/skin-photos.ts).
+const SKIN_PHOTO_SIGNED_URL_TTL_SECONDS = 3600;
 
 // ── Normalisers ────────────────────────────────────────────────────────────
 
@@ -212,6 +266,15 @@ function mapHealthProfile(r: HealthProfileRow): HealthProfile {
     stepGoal: num(r.step_goal),
     targetWeight: num(r.target_weight),
     targetBodyFatPercent: num(r.target_body_fat_percent),
+    expectedMeals: r.expected_meals ?? 3,
+    // Profile / identity (Plan 6). NULL columns → undefined so deriveUserPrefs
+    // supplies generic defaults; `units` is validated against the union.
+    name: r.name ?? undefined,
+    dietPattern: r.diet_pattern ?? undefined,
+    cuisines: r.cuisines ?? undefined,
+    avoidFoods: r.avoid_foods ?? undefined,
+    units:
+      r.units === "imperial" || r.units === "metric" ? r.units : undefined,
   };
 }
 
@@ -225,6 +288,7 @@ function mapCycleEntry(r: CycleRow): CycleEntry {
     cycleLength: num(r.cycle_length),
     currentPhase: str(r.current_phase) as CyclePhase | "",
     symptoms: r.symptoms ?? [],
+    symptomLog: r.symptom_log ?? undefined,
     notes: str(r.notes),
   };
 }
@@ -269,6 +333,34 @@ function mapFitnessEntry(r: FitnessRow): FitnessEntry {
     exerciseRingPercent: num(r.exercise_ring_percent),
     standRingPercent: num(r.stand_ring_percent),
     vo2Max: num(r.vo2_max),
+  };
+}
+
+function mapPushSubscription(r: PushSubscriptionRow): PushSubscriptionRecord {
+  return {
+    id: r.id,
+    endpoint: r.endpoint,
+    p256dh: r.p256dh,
+    auth: r.auth,
+    createdAt: r.created_at,
+    sentDate: r.sent_date,
+    sentKinds: r.sent_kinds ?? [],
+  };
+}
+
+function mapWeightEntry(r: WeightRow): WeightEntry {
+  return {
+    id: r.id,
+    date: r.date,
+    weightKg: num(r.weight_kg),
+  };
+}
+
+function mapSavedMeal(r: SavedMealRow): SavedMeal {
+  return {
+    id: r.id,
+    name: str(r.name),
+    items: Array.isArray(r.items) ? r.items : [],
   };
 }
 
@@ -349,25 +441,6 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
           nutrients: log.nutrients,
           hunger_level: log.hungerLevel ?? null,
           notes: log.notes ?? null,
-        })
-        .select("id")
-        .single();
-      return unwrap<{ id: string }>(res).id;
-    },
-
-    async createMealLogItem(
-      item: Omit<MealLogItem, "id" | "foodItem">
-    ): Promise<string> {
-      const user_id = await uid();
-      const res = await client
-        .from("meal_log_items")
-        .insert({
-          user_id,
-          parent_log_id: item.parentLogId,
-          food_item_id: item.foodItemId || null,
-          quantity: item.quantity,
-          portion_description: item.portionDescription,
-          nutrients: item.nutrients,
         })
         .select("id")
         .single();
@@ -455,6 +528,12 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
         stepGoal: "step_goal",
         targetWeight: "target_weight",
         targetBodyFatPercent: "target_body_fat_percent",
+        expectedMeals: "expected_meals",
+        name: "name",
+        dietPattern: "diet_pattern",
+        cuisines: "cuisines",
+        avoidFoods: "avoid_foods",
+        units: "units",
       };
       const patch: Record<string, unknown> = {};
       for (const key of Object.keys(colByKey) as (keyof typeof colByKey)[]) {
@@ -506,16 +585,26 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
       updates: Partial<
         Pick<
           CycleEntry,
+          | "periodStart"
           | "periodEnd"
           | "periodLength"
           | "cycleLength"
           | "currentPhase"
           | "symptoms"
+          | "symptomLog"
           | "notes"
         >
       >
     ): Promise<void> {
       const patch: Record<string, unknown> = {};
+      if (updates.periodStart !== undefined) {
+        patch.period_start = updates.periodStart;
+        // Keep `date` (the sort/filter key set at insert — see
+        // createCycleEntry above) in lock-step with period_start; otherwise
+        // getCycleEntries's `.order("date", ...)` would desync from the
+        // actual period start after an edit.
+        patch.date = updates.periodStart;
+      }
       if (updates.periodEnd !== undefined) patch.period_end = updates.periodEnd;
       if (updates.periodLength !== undefined)
         patch.period_length = updates.periodLength;
@@ -524,9 +613,19 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
       if (updates.currentPhase !== undefined)
         patch.current_phase = updates.currentPhase;
       if (updates.symptoms !== undefined) patch.symptoms = updates.symptoms;
+      // No unknown-column degrade needed here (unlike the Notion adapter):
+      // the migration below ships `symptom_log` unconditionally, so a
+      // hosted/Supabase deployment always has the column.
+      if (updates.symptomLog !== undefined) patch.symptom_log = updates.symptomLog;
       if (updates.notes !== undefined) patch.notes = updates.notes;
 
       const res = await client.from("cycle_tracker").update(patch).eq("id", id);
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    /** Hard-deletes a cycle entry row (mirrors {@link deleteSavedMeal}). */
+    async deleteCycleEntry(id: string): Promise<void> {
+      const res = await client.from("cycle_tracker").delete().eq("id", id);
       if (res.error) throw new Error(res.error.message);
     },
 
@@ -711,6 +810,257 @@ export function createSupabaseAdapter(client: Client): StorageAdapter {
         .select("id")
         .single();
       return unwrap<{ id: string }>(res).id;
+    },
+
+    // ── Push Subscriptions ───────────────────────────────────
+    async getPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
+      const res = await client
+        .from("push_subscriptions")
+        .select("*")
+        .order("created_at", { ascending: true });
+      const rows = unwrap<PushSubscriptionRow[]>(res) ?? [];
+      return rows.map(mapPushSubscription);
+    },
+
+    // Upsert by (user_id, endpoint) — a resubscribe under the same endpoint
+    // (e.g. refreshed encryption keys) overwrites p256dh/auth in place rather
+    // than creating a duplicate row.
+    async savePushSubscription(
+      sub: Omit<PushSubscriptionRecord, "id" | "createdAt" | "sentDate" | "sentKinds">
+    ): Promise<string> {
+      const user_id = await uid();
+      const res = await client
+        .from("push_subscriptions")
+        .upsert(
+          {
+            user_id,
+            endpoint: sub.endpoint,
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+          },
+          { onConflict: "user_id,endpoint" }
+        )
+        .select("id")
+        .single();
+      return unwrap<{ id: string }>(res).id;
+    },
+
+    async deletePushSubscription(endpoint: string): Promise<void> {
+      const res = await client
+        .from("push_subscriptions")
+        .delete()
+        .eq("endpoint", endpoint);
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    async markNudgesSent(id: string, date: string, kinds: string[]): Promise<void> {
+      const res = await client
+        .from("push_subscriptions")
+        .update({ sent_date: date, sent_kinds: kinds })
+        .eq("id", id);
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    // ── Weight log ───────────────────────────────────────────
+    async getWeightEntries(
+      startDate: string,
+      endDate: string
+    ): Promise<WeightEntry[]> {
+      const res = await client
+        .from("weight_entries")
+        .select("*")
+        .gte("date", startDate)
+        .lte("date", endDate)
+        .order("date", { ascending: true });
+      const rows = unwrap<WeightRow[]>(res) ?? [];
+      return rows.map(mapWeightEntry);
+    },
+
+    // Upsert by (user_id, date) — a same-day re-log overwrites the entry
+    // rather than creating a duplicate row (mirrors savePushSubscription's
+    // upsert-by-endpoint above).
+    async upsertWeightEntry(date: string, weightKg: number): Promise<void> {
+      const user_id = await uid();
+      const res = await client
+        .from("weight_entries")
+        .upsert(
+          { user_id, date, weight_kg: weightKg },
+          { onConflict: "user_id,date" }
+        );
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    // Hosted/Supabase always ships the weight_entries table (see migration
+    // 0005) — there's no self-host-style "optional DB" concept here.
+    async isWeightLogConfigured(): Promise<boolean> {
+      return true;
+    },
+
+    // ── Saved Meals (combos) ──────────────────────────────────
+    async getSavedMeals(): Promise<SavedMeal[]> {
+      const res = await client
+        .from("saved_meals")
+        .select("*")
+        .order("created_at", { ascending: false });
+      const rows = unwrap<SavedMealRow[]>(res) ?? [];
+      return rows.map(mapSavedMeal);
+    },
+
+    async createSavedMeal(name: string, items: AnalyzedFood[]): Promise<string> {
+      const user_id = await uid();
+      const res = await client
+        .from("saved_meals")
+        .insert({ user_id, name, items })
+        .select("id")
+        .single();
+      return unwrap<{ id: string }>(res).id;
+    },
+
+    async deleteSavedMeal(id: string): Promise<void> {
+      const res = await client.from("saved_meals").delete().eq("id", id);
+      if (res.error) throw new Error(res.error.message);
+    },
+
+    // Hosted/Supabase always ships the saved_meals table (see migration
+    // 0006) — there's no self-host-style "optional DB" concept here.
+    async isSavedMealsConfigured(): Promise<boolean> {
+      return true;
+    },
+
+    // ── Skin photos ──────────────────────────────────────────
+    // Twin of the Notion three-step orchestration (lib/skin-photos.ts), but
+    // Supabase Storage's `upload` is a single call — no separate "mint a
+    // slot" step, so the failure window is narrower by construction: either
+    // the blob upload fails (nothing else happens) or it succeeds and the
+    // row insert follows. The row is still written LAST, mirroring the
+    // Notion "page comes last" ordering, so an insert failure after a
+    // successful blob upload leaves an orphaned Storage object rather than a
+    // row pointing at a missing blob — the safer of the two half-failure
+    // shapes, since an orphaned blob is invisible to every read path (reads
+    // only ever iterate `skin_photos` rows) while a dangling row pointing at
+    // a missing object would 404 in the UI. On insert failure the blob is
+    // additionally removed best-effort (cleanup errors are swallowed; the
+    // insert error is what propagates), so orphans only survive when the
+    // remove itself also fails — see migration 0008's orphan-reconcile TODO
+    // for the eventual sweep.
+    async uploadSkinPhoto(
+      date: string,
+      base64: string,
+      mimeType: string
+    ): Promise<string> {
+      const user_id = await uid();
+      const id = crypto.randomUUID();
+      const storage_path = `${user_id}/${id}.jpg`;
+      const bytes = Buffer.from(base64, "base64");
+
+      const uploadRes = await client.storage
+        .from(SKIN_PHOTOS_BUCKET)
+        .upload(storage_path, bytes, { contentType: mimeType });
+      if (uploadRes.error) throw new Error(uploadRes.error.message);
+
+      let res;
+      try {
+        res = await client
+          .from("skin_photos")
+          .insert({ id, user_id, date, storage_path })
+          .select("id")
+          .single();
+        if (res.error) throw new Error(res.error.message);
+      } catch (err) {
+        // Best-effort orphan cleanup: the blob was uploaded but no row will
+        // ever point at it. Swallow the cleanup's own failure — the caller
+        // must see the original insert error, not a secondary remove error.
+        await client.storage
+          .from(SKIN_PHOTOS_BUCKET)
+          .remove([storage_path])
+          .catch(() => undefined);
+        throw err;
+      }
+      return unwrap<{ id: string }>(res).id;
+    },
+
+    // NEVER cached (see StorageAdapter interface doc + lib/skin-photos.ts
+    // module header for the full deviation rationale): signed URLs expire
+    // ~1h after minting, so every read mints fresh ones rather than reusing
+    // any previously-cached response. `createSignedUrl` is called once per
+    // row (batched via Promise.all rather than Supabase's plural
+    // `createSignedUrls`, keeping the per-row Notion/Supabase code shapes
+    // parallel) rather than persisting a URL alongside the row.
+    //
+    // JUDGED behavior when a signed-URL mint fails ({ data: null } / error):
+    // that row is SKIPPED, not returned with an empty url and not fatal to
+    // the whole read. Rationale: an unservable URL would render as a broken
+    // tile, while throwing would blank the entire grid because one Storage
+    // object hiccuped — skipping degrades to "that photo is missing until
+    // the next read succeeds," the smallest honest failure. Pinned in
+    // __tests__/lib/skin-photos-supabase.test.ts.
+    async getSkinPhotos(limit = 60): Promise<SkinPhoto[]> {
+      const res = await client
+        .from("skin_photos")
+        .select("*")
+        .order("date", { ascending: false })
+        // Secondary sort so two photos on the same date order stably
+        // (newest-created first) — mirrors the Notion adapter's created_time
+        // secondary sort.
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      const rows = unwrap<SkinPhotoRow[]>(res) ?? [];
+
+      const photos = await Promise.all(
+        rows.map(async (r): Promise<SkinPhoto | null> => {
+          const signed = await client.storage
+            .from(SKIN_PHOTOS_BUCKET)
+            .createSignedUrl(r.storage_path, SKIN_PHOTO_SIGNED_URL_TTL_SECONDS);
+          const url = signed.data?.signedUrl;
+          if (!url) {
+            // The skip is silent to callers by design (see the JUDGED note
+            // above), but a systemic mint failure (bucket misconfigured,
+            // credentials revoked) would otherwise vanish every row with no
+            // trace anywhere — warn so it shows up in server logs even
+            // though the HTTP response degrades gracefully.
+            console.warn(
+              `getSkinPhotos: signed-URL mint failed for ${r.storage_path}, skipping row ${r.id}`,
+              signed.error
+            );
+            return null;
+          }
+          return { id: r.id, date: r.date, url };
+        })
+      );
+      return photos.filter((p): p is SkinPhoto => p !== null);
+    },
+
+    // Unlike Notion (which has no separate file-delete API — archiving
+    // trashes the page, the file stops being served immediately, and the
+    // bytes are reclaimed on Notion's ~30-day trash auto-purge), Supabase
+    // Storage objects have an independent lifecycle from the row — both must
+    // be removed explicitly. Blob first: if the row delete then fails, the
+    // dangling row is hidden by getSkinPhotos' skip-on-unmintable-URL
+    // behavior AND the whole delete is retryable (removing an already-gone
+    // object is not an error), whereas row-first would strand an orphaned
+    // blob with nothing left to retry against.
+    async deleteSkinPhoto(id: string): Promise<void> {
+      const rowRes = await client
+        .from("skin_photos")
+        .select("storage_path")
+        .eq("id", id)
+        .single();
+      const row = unwrap<{ storage_path: string }>(rowRes);
+
+      const removeRes = await client.storage
+        .from(SKIN_PHOTOS_BUCKET)
+        .remove([row.storage_path]);
+      if (removeRes.error) throw new Error(removeRes.error.message);
+
+      const delRes = await client.from("skin_photos").delete().eq("id", id);
+      if (delRes.error) throw new Error(delRes.error.message);
+    },
+
+    // Hosted/Supabase always ships the skin_photos table + skin-photos
+    // bucket (see migration 0008) — there's no self-host-style "optional DB"
+    // concept here (mirrors isWeightLogConfigured/isSavedMealsConfigured).
+    async isSkinPhotosConfigured(): Promise<boolean> {
+      return true;
     },
   };
 }

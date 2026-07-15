@@ -96,10 +96,25 @@ function parseEntry(page: { id: string; properties: Props }): FitnessEntry {
   };
 }
 
+/**
+ * Returns a copy of `entry` with the workout at `index` removed. Pure and
+ * backend-neutral — operates only on the `FitnessEntry` domain type, so it
+ * works the same whether the caller re-saves through the Notion or Supabase
+ * adapter. Steps/calories/rings and the order of the remaining workouts are
+ * untouched. Callers persist the result via the existing full-entry upsert;
+ * there's no per-workout delete since workouts live on the day's single row.
+ */
+export function removeWorkout(entry: FitnessEntry, index: number): FitnessEntry {
+  return {
+    ...entry,
+    workouts: entry.workouts.filter((_, i) => i !== index),
+  };
+}
+
 // ── CRUD ─────────────────────────────────────────────────
 export async function getTodayFitness(date: string): Promise<FitnessEntry | null> {
   const cacheKey = `fitness:${date}`;
-  const cached = cacheGet<FitnessEntry | null>(cacheKey);
+  const cached = await cacheGet<FitnessEntry | null>(cacheKey);
   if (cached !== null) return cached;
 
   const response = await notion.databases.query({
@@ -113,13 +128,13 @@ export async function getTodayFitness(date: string): Promise<FitnessEntry | null
   if (!("properties" in page)) return null;
 
   const entry = parseEntry(page as { id: string; properties: Props });
-  cacheSet(cacheKey, entry, 60_000); // 60s TTL
+  await cacheSet(cacheKey, entry, 60_000); // 60s TTL
   return entry;
 }
 
 export async function getWeekFitness(startDate: string): Promise<FitnessEntry[]> {
   const cacheKey = `fitness-week:${startDate}`;
-  const cached = cacheGet<FitnessEntry[]>(cacheKey);
+  const cached = await cacheGet<FitnessEntry[]>(cacheKey);
   if (cached) return cached;
 
   // Calculate end date (7 days from start)
@@ -145,14 +160,26 @@ export async function getWeekFitness(startDate: string): Promise<FitnessEntry[]>
     entries.push(parseEntry(page as { id: string; properties: Props }));
   }
 
-  cacheSet(cacheKey, entries, 60_000);
+  await cacheSet(cacheKey, entries, 60_000);
   return entries;
 }
 
-export async function createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Promise<string> {
-  // Check if entry exists for this date
-  const existing = await getTodayFitness(data.date);
-
+/**
+ * Builds the Notion properties payload for a fitness upsert. Pure — exported
+ * for unit testing.
+ *
+ * `mode` matters for the workout fields: Notion `pages.update` leaves absent
+ * properties untouched, so on the "update" path the dedicated workout fields
+ * ("Workout Type", "Workout Duration (min)", heart rates) must be explicitly
+ * cleared (`{ select: null }` / `{ number: null }`) when the value is gone —
+ * otherwise removing the day's last workout leaves stale fields behind and
+ * `parseEntry` resurrects the workout on the next read. On "create" there is
+ * nothing stale to clear, so the fields are simply omitted.
+ */
+export function buildFitnessProperties(
+  data: Omit<FitnessEntry, "id">,
+  mode: "create" | "update"
+): Record<string, unknown> {
   // First workout goes into the dedicated fields; rest stored as notes
   const firstWorkout = data.workouts?.[0];
 
@@ -173,8 +200,24 @@ export async function createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Pro
     properties["Workout Type"] = { select: { name: firstWorkout.type } };
     properties["Workout Duration (min)"] = { number: firstWorkout.duration };
     if (firstWorkout.avgHeartRate) properties["Avg Heart Rate"] = { number: firstWorkout.avgHeartRate };
+    else if (mode === "update") properties["Avg Heart Rate"] = { number: null };
     if (firstWorkout.maxHeartRate) properties["Max Heart Rate"] = { number: firstWorkout.maxHeartRate };
+    else if (mode === "update") properties["Max Heart Rate"] = { number: null };
+  } else if (mode === "update") {
+    properties["Workout Type"] = { select: null };
+    properties["Workout Duration (min)"] = { number: null };
+    properties["Avg Heart Rate"] = { number: null };
+    properties["Max Heart Rate"] = { number: null };
   }
+
+  return properties;
+}
+
+export async function createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Promise<string> {
+  // Check if entry exists for this date
+  const existing = await getTodayFitness(data.date);
+
+  const properties = buildFitnessProperties(data, existing ? "update" : "create");
 
   let id: string;
 
@@ -192,6 +235,6 @@ export async function createOrUpdateFitness(data: Omit<FitnessEntry, "id">): Pro
     id = page.id;
   }
 
-  cacheInvalidate("fitness");
+  await cacheInvalidate("fitness");
   return id;
 }

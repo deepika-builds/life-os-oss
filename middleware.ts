@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateSession } from "@/lib/supabase/middleware";
 import { checkRateLimit, rateLimitIdentifier } from "@/lib/rate-limit";
+import { isHostedMode } from "@/lib/deploy-mode";
 
 function clientIp(request: NextRequest): string | null {
   const xff = request.headers.get("x-forwarded-for");
@@ -37,13 +38,37 @@ function clientIp(request: NextRequest): string | null {
 // A request carrying a valid Bearer token bypasses (2)/(3) entirely — exactly
 // as before — so the Shortcut keeps working in both modes.
 
-// Public API routes that must stay reachable without a session (health checks,
-// the OAuth/magic-link callback exchange, etc.). Extend cautiously.
-const PUBLIC_API_PREFIXES = [
-  "/api/health",
-  "/api/public",
-  "/api/billing/webhook", // Razorpay calls this server-to-server; it authenticates via HMAC signature, not a session.
-];
+// API routes that authenticate EVERY request themselves — a shared-secret or
+// signature check inside the route handler — and therefore bypass the
+// middleware auth gate in BOTH deployment modes. Anything added here MUST
+// verify its own credentials on every request; middleware will not protect it.
+//   • /api/cron — the route enforces `Authorization: Bearer ${CRON_SECRET}`
+//     (a separate secret from API_SECRET) and 401s/503s on its own. Vercel
+//     Cron / a self-host crontab call it with CRON_SECRET, never API_SECRET,
+//     so the middleware bearer gate must not run first.
+//   • /api/billing/webhook — Razorpay calls this server-to-server; the route
+//     verifies the HMAC signature of every raw body. It used to sit in the
+//     hosted-only PUBLIC list below; listing it here (both modes) is a
+//     deliberate, safe widening: every request is HMAC-verified regardless of
+//     mode, and billing doesn't exist in self-host anyway (the route 503s
+//     when Razorpay env is absent).
+const SELF_AUTHENTICATING_API_PREFIXES = ["/api/cron", "/api/billing/webhook"];
+
+function isSelfAuthenticatingApiPath(pathname: string): boolean {
+  return SELF_AUTHENTICATING_API_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`)
+  );
+}
+
+// Public API routes that must stay reachable without a session in HOSTED mode
+// (health checks, the OAuth/magic-link callback exchange, etc.). Extend
+// cautiously. HOSTED-ONLY by design: in self-host mode these paths keep the
+// legacy API_SECRET bearer / same-origin protection — /api/health/apple-sync
+// is a data WRITE with no in-route auth, and the middleware bearer gate is
+// its only self-host protection. (Its hosted-mode exposure via this list is
+// the pre-existing, documented "apple-sync hosted gap", deferred to the
+// hosted cutover — do not widen or "fix" it here.)
+const PUBLIC_API_PREFIXES = ["/api/health", "/api/public"];
 
 function isPublicApiPath(pathname: string): boolean {
   return PUBLIC_API_PREFIXES.some(
@@ -83,12 +108,13 @@ function isSameOriginBrowserRequest(request: NextRequest): boolean {
   return false;
 }
 
-const SUPABASE_CONFIGURED =
-  !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
-  !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Hosted (Supabase) vs self-host — the shared predicate (lib/deploy-mode.ts)
+  // also drives the cron route's hosted-mode skip, so the two can't drift.
+  // Evaluated per request (not at module load) so tests can toggle the env.
+  const SUPABASE_CONFIGURED = isHostedMode();
 
   // Only guard the API surface. Page routes (including /login and /auth/*) are
   // handled by the app itself. In hosted mode we still want the session cookie
@@ -145,8 +171,14 @@ export async function middleware(request: NextRequest) {
 
   // Rate limiting (P0-4): reject floods on the LLM-/billing-fronting routes
   // before doing any Supabase session work, keyed by client IP. No-op for
-  // non-sensitive routes and when Upstash is not configured.
-  const rl = await checkRateLimit(pathname, rateLimitIdentifier(null, clientIp(request)));
+  // non-sensitive routes and when Upstash is not configured. Method is
+  // passed through for the method-split categories (photoUpload limits
+  // POST /api/skin-photos without touching its GET — see lib/rate-limit.ts).
+  const rl = await checkRateLimit(
+    pathname,
+    rateLimitIdentifier(null, clientIp(request)),
+    request.method
+  );
   if (!rl.ok) {
     return NextResponse.json(
       { error: "Too many requests. Please slow down." },
@@ -155,6 +187,15 @@ export async function middleware(request: NextRequest) {
         headers: { "Retry-After": String(rl.retryAfterSeconds ?? 60) },
       }
     );
+  }
+
+  // Self-authenticating routes (cron, payment webhooks) bypass the middleware
+  // gate in BOTH modes — each verifies its own secret/signature on every
+  // request (see SELF_AUTHENTICATING_API_PREFIXES above). Checked before the
+  // bearer/session work: these are server-to-server calls that carry neither
+  // an API_SECRET bearer nor session cookies, so there's nothing to refresh.
+  if (isSelfAuthenticatingApiPath(pathname)) {
+    return NextResponse.next();
   }
 
   // The bearer-token contract is identical in both modes. Compute it up front so
@@ -187,7 +228,9 @@ export async function middleware(request: NextRequest) {
 
   if (SUPABASE_CONFIGURED) {
     // ── Hosted mode ──────────────────────────────────────────────────────
-    // Public routes (callback, health) are always allowed.
+    // Public routes (callback, health) are always allowed. HOSTED-ONLY: the
+    // self-host branch below deliberately does NOT consult this list (see
+    // the PUBLIC_API_PREFIXES comment).
     if (isPublicApiPath(pathname)) {
       return sessionResponse ?? NextResponse.next();
     }

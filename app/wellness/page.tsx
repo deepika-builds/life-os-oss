@@ -1,21 +1,37 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { motion } from "framer-motion";
+import { Card, CardLabel } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { useToast } from "@/components/ui/toast";
+import { riseIn, pressTo, haptic } from "@/lib/motion";
+import { cn } from "@/lib/cn";
+import { MOOD_LABELS } from "@/lib/mood";
 import type { MoodScore, MoodTag } from "@/lib/wellness";
 
+/**
+ * 5-emoji mood row — score 1 (awful) … 5 (great), left → right. The emoji
+ * are this page's own; the words come from the shared MOOD_LABELS map so
+ * the /trends mood chart and this row can never drift apart.
+ */
 const MOOD_EMOJIS: { score: MoodScore; emoji: string; label: string }[] = [
-  { score: "1", emoji: "😣", label: "Awful" },
-  { score: "2", emoji: "😔", label: "Bad" },
-  { score: "3", emoji: "😐", label: "Okay" },
-  { score: "4", emoji: "🙂", label: "Good" },
-  { score: "5", emoji: "😊", label: "Great" },
+  { score: "1", emoji: "😣", label: MOOD_LABELS[1] },
+  { score: "2", emoji: "😕", label: MOOD_LABELS[2] },
+  { score: "3", emoji: "🙂", label: MOOD_LABELS[3] },
+  { score: "4", emoji: "😊", label: MOOD_LABELS[4] },
+  { score: "5", emoji: "🤩", label: MOOD_LABELS[5] },
 ];
 
 const MOOD_TAGS: MoodTag[] = [
   "Anxious", "Energetic", "Calm", "Foggy", "Irritable", "Happy", "Tired", "Focused",
 ];
 
-const DURATIONS = [5, 10, 15, 20, 30];
+/** Wind-down ritual — a fixed, sensible default (spec: static suggestion is fine). */
+const WIND_DOWN_TIME = "10:00 pm";
+const WIND_DOWN_TECHNIQUE = "4-7-8 breathing · 5 min";
+const WIND_DOWN_DURATION = 5; // minutes, written to meditationDuration
+const WIND_DOWN_TYPE = "Breathing"; // maps to MeditationType
 
 interface WellnessData {
   entry: {
@@ -25,52 +41,101 @@ interface WellnessData {
     journalPrompt: string;
     meditationDone: boolean;
     meditationDuration: number;
+    meditationType: string;
     cyclePhase: string;
   } | null;
   streaks: { journalStreak: number; meditationStreak: number };
   prompt: string;
 }
 
+/** "Saturday evening" — weekday + a time-of-day word from the current hour. */
+function eveningLabel(): string {
+  const now = new Date();
+  const weekday = now.toLocaleDateString("en-US", { weekday: "long" });
+  const hour = now.getHours();
+  const part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
+  return `${weekday} ${part}`;
+}
+
 export default function WellnessPage() {
+  const { show } = useToast();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [streaks, setStreaks] = useState({ journalStreak: 0, meditationStreak: 0 });
   const [cyclePhase, setCyclePhase] = useState("");
+  const [label] = useState(eveningLabel);
+  // null = unknown (fetch failed); only a successful load confirms true/false.
+  const [hasEntry, setHasEntry] = useState<boolean | null>(null);
 
   // Form state
   const [moodScore, setMoodScore] = useState<MoodScore | "">("");
   const [moodTags, setMoodTags] = useState<MoodTag[]>([]);
   const [journalPrompt, setJournalPrompt] = useState("");
   const [journalEntry, setJournalEntry] = useState("");
-  const [meditationDone, setMeditationDone] = useState(false);
-  const [meditationDuration, setMeditationDuration] = useState(10);
+  const [windDownDone, setWindDownDone] = useState(false);
 
-  useEffect(() => {
+  // Inline wind-down countdown (nice-to-have; done-state persists regardless).
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // One-line journal that grows: reset to auto then match scrollHeight.
+  const journalRef = useRef<HTMLTextAreaElement | null>(null);
+  const autoGrow = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  const fetchData = useCallback(() => {
+    setLoading(true);
     Promise.all([
-      fetch("/api/wellness").then((r) => r.json()),
+      fetch("/api/wellness").then((r) => {
+        if (!r.ok) throw new Error("wellness failed");
+        return r.json() as Promise<WellnessData>;
+      }),
       fetch("/api/cycle").then((r) => r.json()).catch(() => null),
     ])
-      .then(([wellnessData, cycleData]: [WellnessData, { status?: { currentPhase: string } } | null]) => {
-        if (wellnessData.entry) {
-          setMoodScore(wellnessData.entry.moodScore || "");
-          setMoodTags(wellnessData.entry.moodTags || []);
-          setJournalEntry(wellnessData.entry.journalEntry || "");
-          setJournalPrompt(wellnessData.entry.journalPrompt || wellnessData.prompt);
-          setMeditationDone(wellnessData.entry.meditationDone || false);
-          setMeditationDuration(wellnessData.entry.meditationDuration || 10);
+      .then(([wellness, cycle]: [WellnessData, { status?: { currentPhase: string } } | null]) => {
+        if (wellness.entry) {
+          setMoodScore(wellness.entry.moodScore || "");
+          setMoodTags(wellness.entry.moodTags || []);
+          setJournalEntry(wellness.entry.journalEntry || "");
+          setJournalPrompt(wellness.entry.journalPrompt || wellness.prompt);
+          setWindDownDone(wellness.entry.meditationDone || false);
         } else {
-          setJournalPrompt(wellnessData.prompt);
+          setJournalPrompt(wellness.prompt);
         }
-        setStreaks(wellnessData.streaks);
-
-        if (cycleData?.status?.currentPhase) {
-          setCyclePhase(cycleData.status.currentPhase);
-        }
+        setHasEntry(!!wellness.entry);
+        setStreaks(wellness.streaks);
+        if (cycle?.status?.currentPhase) setCyclePhase(cycle.status.currentPhase);
       })
-      .catch(() => {})
+      .catch(() => {
+        show({ title: "Couldn't load your check-in", sub: "Check your connection", variant: "error" });
+      })
       .finally(() => setLoading(false));
+  }, [show]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  // Clear the countdown interval on unmount.
+  useEffect(() => () => {
+    if (timerRef.current) clearInterval(timerRef.current);
   }, []);
+
+  // Grow the journal to fit a loaded (possibly multi-line) entry.
+  useEffect(() => {
+    if (!loading) autoGrow(journalRef.current);
+  }, [loading, journalEntry, autoGrow]);
+
+  const selectMood = (score: MoodScore) => {
+    haptic();
+    setMoodScore((prev) => (prev === score ? "" : score));
+    setSaved(false);
+  };
 
   const toggleTag = (tag: MoodTag) => {
     setMoodTags((prev) =>
@@ -79,11 +144,33 @@ export default function WellnessPage() {
     setSaved(false);
   };
 
+  const startWindDown = () => {
+    haptic();
+    setWindDownDone(true);
+    setSaved(false);
+    // Optional inline countdown from the technique duration.
+    if (timerRef.current) clearInterval(timerRef.current);
+    setCountdown(WIND_DOWN_DURATION * 60);
+    timerRef.current = setInterval(() => {
+      setCountdown((c) => {
+        if (c === null || c <= 1) {
+          if (timerRef.current) clearInterval(timerRef.current);
+          return null;
+        }
+        return c - 1;
+      });
+    }, 1000);
+  };
+
+  const canSave = moodScore !== "" || journalEntry.trim() !== "" || windDownDone;
+
   const handleSave = async () => {
+    if (!canSave) return;
+    haptic();
     setSaving(true);
     setSaved(false);
     try {
-      await fetch("/api/wellness", {
+      const r = await fetch("/api/wellness", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -91,14 +178,17 @@ export default function WellnessPage() {
           moodTags,
           journalEntry,
           journalPrompt,
-          meditationDone,
-          meditationDuration: meditationDone ? meditationDuration : 0,
+          meditationDone: windDownDone,
+          meditationDuration: windDownDone ? WIND_DOWN_DURATION : 0,
+          meditationType: windDownDone ? WIND_DOWN_TYPE : undefined,
           cyclePhase: cyclePhase || undefined,
         }),
       });
+      if (!r.ok) throw new Error("save failed");
       setSaved(true);
+      setHasEntry(true); // the save just created today's entry
     } catch {
-      // silently fail
+      show({ title: "Couldn't save — try again", variant: "error" });
     } finally {
       setSaving(false);
     }
@@ -106,156 +196,182 @@ export default function WellnessPage() {
 
   if (loading) {
     return (
-      <main className="px-5 pb-28">
-        <header className="px-6 pt-14 pb-2">
-          <p className="text-text-subtle text-xs uppercase tracking-widest">Wellness</p>
-          <h1 className="font-display text-3xl font-bold mt-1 tracking-tight">Check In</h1>
-        </header>
-        <div className="flex items-center justify-center h-64">
-          <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
+      <main className="min-h-svh px-6 pb-28 pt-14" aria-busy="true">
+        <div className="h-3 w-40 rounded-full bg-surface" />
+        <div className="mt-3 h-6 w-52 rounded-full bg-surface" />
+        <div className="mt-6 h-10 w-full rounded-full bg-surface" />
+        <div className="mt-4 space-y-3">
+          <div className="h-16 w-full rounded-[22px] bg-surface" />
+          <div className="h-20 w-full rounded-[22px] bg-surface" />
+          <div className="h-16 w-full rounded-[22px] bg-surface" />
         </div>
       </main>
     );
   }
 
+  // Weekly reflection — honest to the data we have (journal streak / mood set).
+  const reflection = (() => {
+    const j = streaks.journalStreak;
+    const parts: string[] = [];
+    if (j > 0) {
+      parts.push(`Journaled ${Math.min(j, 7)} of the last 7 days.`);
+    } else {
+      parts.push("No journal entries yet this week.");
+    }
+    if (moodScore) {
+      const mood = MOOD_EMOJIS.find((m) => m.score === moodScore);
+      if (mood) parts.push(`Today feels ${mood.label.toLowerCase()}.`);
+    }
+    return parts.join(" ");
+  })();
+
+  const mm = countdown !== null ? Math.floor(countdown / 60) : 0;
+  const ss = countdown !== null ? countdown % 60 : 0;
+
   return (
-    <main className="px-5 pb-28">
-      <header className="px-6 pt-14 pb-2">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-text-subtle text-xs uppercase tracking-widest">Wellness</p>
-            <h1 className="font-display text-3xl font-bold mt-1 tracking-tight">Check In</h1>
-          </div>
-          {cyclePhase && (
-            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-surface text-text-secondary">
-              {cyclePhase}
-            </span>
-          )}
-        </div>
-      </header>
+    <main className="min-h-svh px-6 pb-28 pt-14">
+      {/* Header: caps label + Bricolage title */}
+      <motion.header {...riseIn(0)}>
+        <div className="caps-label">Mind · {label}</div>
+        <h1 className="mt-1.5 font-display text-[23px] font-semibold tracking-[-0.01em]">
+          How was today?
+        </h1>
+      </motion.header>
 
-      <div className="space-y-4 mt-4">
-        {/* Streaks */}
-        <div className="flex gap-3">
-          <div className="flex-1 bg-surface rounded-2xl p-4 text-center">
-            <p className="text-text-subtle text-[10px] uppercase tracking-widest">Journal Streak</p>
-            <p className="font-display text-2xl font-bold mt-1">{streaks.journalStreak}</p>
-            <p className="text-text-subtle text-xs">days</p>
-          </div>
-          <div className="flex-1 bg-surface rounded-2xl p-4 text-center">
-            <p className="text-text-subtle text-[10px] uppercase tracking-widest">Meditation Streak</p>
-            <p className="font-display text-2xl font-bold mt-1">{streaks.meditationStreak}</p>
-            <p className="text-text-subtle text-xs">days</p>
-          </div>
-        </div>
+      {/* First visit today — quiet framing above the form; only after a successful
+          load confirmed the day is empty, gone once an entry exists */}
+      {hasEntry === false && (
+        <p className="mt-2.5 text-[13.5px] leading-[1.55] text-text-subtle">
+          Nothing logged yet — one tap is enough to start.
+        </p>
+      )}
 
-        {/* Mood Check-in */}
-        <div className="bg-surface rounded-2xl p-5">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-4">How are you feeling?</h2>
-          <div className="flex justify-between">
-            {MOOD_EMOJIS.map(({ score, emoji, label }) => (
-              <button
-                key={score}
-                onClick={() => { setMoodScore(score); setSaved(false); }}
-                className={`flex flex-col items-center gap-1 p-2 rounded-xl transition-all ${
-                  moodScore === score
-                    ? "bg-white shadow-sm scale-110"
-                    : "opacity-60 hover:opacity-100"
-                }`}
+      {/* Mood row — 5 emoji discs, selected = filled black + scaled */}
+      <motion.div {...riseIn(1)} className="mt-5 flex justify-between px-1.5">
+        {MOOD_EMOJIS.map(({ score, emoji, label: moodLabel }) => {
+          const on = moodScore === score;
+          return (
+            <div key={score} className="flex flex-col items-center gap-1">
+              <motion.button
+                type="button"
+                {...pressTo(0.94)}
+                onClick={() => selectMood(score)}
+                aria-pressed={on}
+                aria-label={moodLabel}
+                animate={{ scale: on ? 1.08 : 1 }}
+                className={cn(
+                  "flex h-10 w-10 items-center justify-center rounded-full border text-[17px] transition-colors",
+                  on ? "border-accent bg-accent" : "border-border bg-bg opacity-90"
+                )}
               >
-                <span className="text-2xl">{emoji}</span>
-                <span className="text-[10px] text-text-subtle">{label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Mood Tags */}
-        <div className="bg-surface rounded-2xl p-5">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3">What describes your mood?</h2>
-          <div className="flex flex-wrap gap-2">
-            {MOOD_TAGS.map((tag) => (
-              <button
-                key={tag}
-                onClick={() => toggleTag(tag)}
-                className={`px-3 py-1.5 rounded-full text-sm transition-all ${
-                  moodTags.includes(tag)
-                    ? "bg-text-primary text-white"
-                    : "bg-white text-text-secondary"
-                }`}
+                <span>{emoji}</span>
+              </motion.button>
+              <span
+                className={cn(
+                  "text-[9px]",
+                  on ? "font-semibold text-text-primary" : "font-medium text-text-subtle"
+                )}
               >
-                {tag}
-              </button>
-            ))}
-          </div>
-        </div>
+                {moodLabel}
+              </span>
+            </div>
+          );
+        })}
+      </motion.div>
 
-        {/* Journal */}
-        <div className="bg-surface rounded-2xl p-5">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-2">Journal</h2>
-          <p className="text-sm text-text-secondary font-medium mb-3 italic">{journalPrompt}</p>
+      {/* Mood tags — re-skinned multi-select chips */}
+      <motion.div {...riseIn(2)} className="mt-4 flex flex-wrap gap-2">
+        {MOOD_TAGS.map((tag) => (
+          <Chip
+            key={tag}
+            selected={moodTags.includes(tag)}
+            onClick={() => toggleTag(tag)}
+          >
+            {tag}
+          </Chip>
+        ))}
+      </motion.div>
+
+      {/* One-line journal — a textarea that starts one row and grows */}
+      <motion.div {...riseIn(3)} className="mt-4">
+        <Card>
+          <CardLabel>One line</CardLabel>
           <textarea
+            ref={journalRef}
             value={journalEntry}
-            onChange={(e) => { setJournalEntry(e.target.value); setSaved(false); }}
-            placeholder="Write freely..."
-            rows={4}
-            className="w-full bg-white rounded-xl p-3 text-sm text-text-primary placeholder:text-text-subtle/50 resize-none focus:outline-none focus:ring-1 focus:ring-border"
+            onChange={(e) => {
+              setJournalEntry(e.target.value);
+              autoGrow(e.currentTarget);
+              setSaved(false);
+            }}
+            placeholder={journalPrompt || "How was today?"}
+            rows={1}
+            className="mt-2 block w-full resize-none overflow-hidden bg-transparent text-[13.5px] italic leading-[1.6] text-text-primary placeholder:not-italic placeholder:text-text-subtle focus:outline-none"
           />
-        </div>
+        </Card>
+      </motion.div>
 
-        {/* Meditation */}
-        <div className="bg-surface rounded-2xl p-5">
-          <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3">Meditation</h2>
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-sm text-text-secondary">Completed today?</span>
-            <button
-              onClick={() => { setMeditationDone(!meditationDone); setSaved(false); }}
-              className={`w-12 h-7 rounded-full transition-all relative ${
-                meditationDone ? "bg-status-green" : "bg-border"
-              }`}
-            >
-              <div
-                className={`w-5 h-5 bg-white rounded-full absolute top-1 transition-all shadow-sm ${
-                  meditationDone ? "left-6" : "left-1"
-                }`}
-              />
-            </button>
-          </div>
-          {meditationDone && (
+      {/* Wind-down — time + technique + Start */}
+      <motion.div {...riseIn(4)} className="mt-4">
+        <Card>
+          <div className="flex items-center justify-between">
             <div>
-              <p className="text-xs text-text-subtle mb-2">Duration</p>
-              <div className="flex gap-2">
-                {DURATIONS.map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => { setMeditationDuration(d); setSaved(false); }}
-                    className={`flex-1 py-2 rounded-xl text-sm font-medium transition-all ${
-                      meditationDuration === d
-                        ? "bg-text-primary text-white"
-                        : "bg-white text-text-secondary"
-                    }`}
-                  >
-                    {d}m
-                  </button>
-                ))}
+              <CardLabel>Wind-down</CardLabel>
+              <div className="mt-1.5 font-display text-[18px] font-semibold leading-none tracking-[-0.01em]">
+                {WIND_DOWN_TIME}
+              </div>
+              <div className="mt-1.5 text-[11.5px] text-text-subtle tnum">
+                {WIND_DOWN_TECHNIQUE}
               </div>
             </div>
-          )}
-        </div>
+            {windDownDone ? (
+              <div className="flex flex-col items-end gap-1">
+                <span className="rounded-full bg-good-tint px-3.5 py-2 text-[12px] font-semibold text-good">
+                  Done
+                </span>
+                {countdown !== null && (
+                  <span className="text-[11px] text-text-subtle tnum">
+                    {mm}:{ss.toString().padStart(2, "0")}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <motion.button
+                type="button"
+                {...pressTo(0.95)}
+                onClick={startWindDown}
+                className="rounded-full bg-accent px-[18px] py-2 text-[12px] font-semibold text-accent-ink"
+              >
+                Start
+              </motion.button>
+            )}
+          </div>
+        </Card>
+      </motion.div>
 
-        {/* Save Button */}
-        <button
+      {/* Weekly reflection — quiet template from the data we have */}
+      <motion.div {...riseIn(5)} className="mt-4">
+        <Card>
+          <CardLabel>This week</CardLabel>
+          <p className="mt-2 text-[12.5px] leading-[1.55] text-text-subtle">{reflection}</p>
+        </Card>
+      </motion.div>
+
+      {/* Save */}
+      <motion.div {...riseIn(6)} className="mt-4">
+        <motion.button
+          type="button"
+          {...pressTo(0.98)}
           onClick={handleSave}
-          disabled={saving}
-          className={`w-full py-4 rounded-2xl font-semibold text-sm transition-all active:scale-[0.98] ${
-            saved
-              ? "bg-status-green text-white"
-              : "bg-text-primary text-white disabled:opacity-50"
-          }`}
+          disabled={saving || !canSave}
+          className={cn(
+            "w-full rounded-2xl px-4 py-3 text-[13px] font-semibold transition-colors disabled:opacity-50",
+            saved ? "bg-status-green text-accent-ink" : "bg-accent text-accent-ink"
+          )}
         >
-          {saving ? "Saving..." : saved ? "Saved" : "Save Check-in"}
-        </button>
-      </div>
+          {saving ? "Saving…" : saved ? "Saved" : "Save check-in"}
+        </motion.button>
+      </motion.div>
     </main>
   );
 }

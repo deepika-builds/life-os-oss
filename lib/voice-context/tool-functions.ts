@@ -152,6 +152,150 @@ interface LogMealArgs {
   }>;
 }
 
+async function searchFoodLibrary(args: { query?: string }): Promise<ToolResult> {
+  const q = String(args.query ?? "").trim();
+  if (!q) return { results: [] };
+  const data = (await getJSON(`/api/foods/search?q=${encodeURIComponent(q)}`)) as Array<{
+    name: string; portionDescription: string; matchedFoodId?: string; source?: string;
+    nutrients: { calories: number; protein: number; carbs: number; fat: number; fiber: number; saturatedFat: number };
+  }>;
+  return {
+    results: (Array.isArray(data) ? data : []).slice(0, 5).map((f) => ({
+      name: f.name,
+      portion: f.portionDescription,
+      calories: Math.round(f.nutrients.calories),
+      protein_g: Math.round(f.nutrients.protein),
+      carbs_g: Math.round(f.nutrients.carbs),
+      fat_g: Math.round(f.nutrients.fat),
+      in_library: f.source === "library",
+    })),
+  };
+}
+
+const WORKOUT_TYPES = ["Walk", "Run", "Gym", "Yoga", "Other"] as const;
+type VoiceWorkout = { type: (typeof WORKOUT_TYPES)[number]; duration: number; calories: number };
+
+interface FitnessToday {
+  steps?: number; activeCalories?: number; restingCalories?: number;
+  workouts?: Array<{ type: string; duration: number; calories?: number }>;
+  moveRingPercent?: number; exerciseRingPercent?: number; standRingPercent?: number; vo2Max?: number;
+}
+
+/** Pure: build the full POST body that appends one workout to today's entry.
+ *  POST /api/fitness replaces the day's row, so every field must be carried
+ *  over (mirrors app/fitness/page.tsx merge behavior). Exported for tests. */
+export function mergeWorkout(todayEntry: FitnessToday | null, workout: VoiceWorkout) {
+  const t = todayEntry ?? {};
+  return {
+    date: today(),
+    steps: t.steps ?? 0,
+    activeCalories: t.activeCalories ?? 0,
+    restingCalories: t.restingCalories ?? 0,
+    workouts: [...(t.workouts ?? []), workout],
+    moveRingPercent: t.moveRingPercent ?? 0,
+    exerciseRingPercent: t.exerciseRingPercent ?? 0,
+    standRingPercent: t.standRingPercent ?? 0,
+    vo2Max: t.vo2Max ?? 0,
+  };
+}
+
+interface WellnessEntryLike {
+  moodScore?: string;
+  moodTags?: string[];
+  journalEntry?: string;
+  journalPrompt?: string;
+  meditationDone?: boolean;
+  meditationDuration?: number;
+  meditationType?: string;
+  cyclePhase?: string;
+}
+interface WellnessGetResponse {
+  entry: WellnessEntryLike | null;
+}
+
+/** "4.7" / 9 / -1 → "1".."5" (Notion Select needs a string, and an out-of-range
+ *  or fractional model output must still land on a valid option). */
+function normalizeMoodScore(raw: unknown): string {
+  const n = Math.round(Number(raw));
+  const clamped = Math.min(5, Math.max(1, Number.isFinite(n) ? n : 1));
+  return String(clamped);
+}
+
+/** Pure: build the full POST body for a wellness save. POST /api/wellness
+ *  replaces every field on the existing entry, so unset fields must be carried
+ *  over from today's entry (mirrors app/wellness/page.tsx merge behavior).
+ *  Exported for tests. */
+export function mergeWellness(existing: WellnessEntryLike | null, args: Record<string, unknown>) {
+  const e = existing ?? {};
+  const body: Record<string, unknown> = {
+    date: today(),
+    moodScore: e.moodScore ?? "",
+    moodTags: e.moodTags ?? [],
+    journalEntry: e.journalEntry ?? "",
+    journalPrompt: e.journalPrompt ?? "",
+    meditationDone: e.meditationDone ?? false,
+    meditationDuration: e.meditationDuration ?? 0,
+    meditationType: e.meditationType ?? "",
+    cyclePhase: e.cyclePhase ?? "",
+  };
+  if (args.mood_score !== undefined) body.moodScore = normalizeMoodScore(args.mood_score);
+  if (args.journal_entry) body.journalEntry = String(args.journal_entry);
+  if (args.meditation_done !== undefined) body.meditationDone = Boolean(args.meditation_done);
+  if (args.meditation_minutes !== undefined) body.meditationDuration = Number(args.meditation_minutes);
+  return body;
+}
+
+async function logWellness(args: Record<string, unknown>): Promise<ToolResult> {
+  // No .catch here: a failed GET must abort the write rather than risk
+  // POSTing a body that silently wipes existing wellness fields.
+  // Date-scoped so a UTC server doesn't hand back the prior day's entry to an
+  // ahead-of-UTC client (e.g. IST before 05:30) and merge it into today.
+  const data = (await getJSON(`/api/wellness?date=${today()}`)) as WellnessGetResponse;
+  await postJSON("/api/wellness", mergeWellness(data?.entry ?? null, args));
+  return { saved: true, summary: "Wellness entry saved for today." };
+}
+
+async function logWorkout(args: Record<string, unknown>): Promise<ToolResult> {
+  const rawType = String(args.workout_type ?? "Other");
+  const type = (WORKOUT_TYPES as readonly string[]).includes(rawType) ? (rawType as VoiceWorkout["type"]) : "Other";
+  const workout: VoiceWorkout = { type, duration: Number(args.duration_minutes) || 0, calories: Number(args.calories) || 0 };
+  // No .catch here: a failed GET must abort the write rather than POST a
+  // zeroed-out row over today's real fitness data (see mergeWorkout).
+  const data = (await getJSON(`/api/fitness?date=${today()}`)) as { today?: FitnessToday | null };
+  await postJSON("/api/fitness", mergeWorkout(data?.today ?? null, workout));
+  return { saved: true, summary: `${workout.type} for ${workout.duration} min logged.` };
+}
+
+interface CycleGetResponse {
+  todayMood?: string;
+  todaySymptoms?: string[];
+}
+
+async function logCycleEvent(args: Record<string, unknown>): Promise<ToolResult> {
+  const action = String(args.action ?? "");
+  if (!["period_started", "period_ended", "log_daily"].includes(action)) {
+    return { error: `Unknown cycle action: ${action}` };
+  }
+  const body: Record<string, unknown> = { action };
+
+  if (action === "log_daily") {
+    // No .catch here: a failed GET must abort the write rather than POST a
+    // symptom list that replaces (rather than merges into) today's entry.
+    const data = (await getJSON(`/api/cycle`)) as CycleGetResponse;
+    const mood = args.mood ? String(args.mood) : data?.todayMood || undefined;
+    const newSymptoms = Array.isArray(args.symptoms) ? args.symptoms.map(String) : [];
+    const merged = Array.from(new Set([...(data?.todaySymptoms ?? []), ...newSymptoms]));
+    if (mood) body.mood = mood;
+    body.symptoms = merged;
+  } else {
+    if (args.mood) body.mood = String(args.mood);
+    if (Array.isArray(args.symptoms)) body.symptoms = args.symptoms.map(String);
+  }
+
+  await postJSON("/api/cycle", body);
+  return { saved: true, summary: `Cycle event recorded: ${action.replace("_", " ")}.` };
+}
+
 // log_meal is a special case — it returns args back to the UI to show the
 // confirm-before-write screen. The actual write happens after the user taps
 // "Log Meal" in the confirmation UI, not in this function.
@@ -181,6 +325,14 @@ export async function executeTool(
       return await getRecentMeals(args as { days?: number });
     case "get_my_food_patterns":
       return await getMyFoodPatterns(args as { days?: number });
+    case "search_food_library":
+      return await searchFoodLibrary(args as { query?: string });
+    case "log_wellness":
+      return await logWellness(args);
+    case "log_workout":
+      return await logWorkout(args);
+    case "log_cycle_event":
+      return await logCycleEvent(args);
     case "log_meal":
       return { __handoff: "log_meal", args: args as unknown as LogMealArgs };
     default:

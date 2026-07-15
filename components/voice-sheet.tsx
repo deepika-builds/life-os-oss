@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, lazy, Suspense } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { ProviderPicker } from "./provider-picker";
+import { useState, useEffect, lazy, Suspense } from "react";
+import { Sheet } from "@/components/ui/sheet";
 
 type Provider = "gemini" | "openai";
 
@@ -22,96 +21,135 @@ interface VoiceSheetProps {
 
 const STORAGE_KEY = "voiceProvider";
 
-function readLastUsed(): Provider | null {
-  if (typeof window === "undefined") return null;
+function readProvider(): Provider {
+  if (typeof window === "undefined") return "gemini";
   const v = window.localStorage.getItem(STORAGE_KEY);
-  if (v === "gemini" || v === "openai") return v;
-  return null;
+  return v === "openai" ? "openai" : "gemini";
 }
 
-export function VoiceSheet({ open, onClose, onMealLogged, selectedDate }: VoiceSheetProps) {
-  const [provider, setProvider] = useState<Provider | null>(null);
-  const [lastUsed, setLastUsed] = useState<Provider | null>(() => readLastUsed());
-  const [prevOpen, setPrevOpen] = useState(open);
+function Spinner() {
+  return (
+    <div className="flex justify-center py-6">
+      <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
+    </div>
+  );
+}
 
-  // Reset provider when sheet closes so picker shows again next open
+type MicState = "checking" | "ok" | "denied" | "unavailable";
+
+export function VoiceSheet({ open, onClose, onMealLogged, selectedDate }: VoiceSheetProps) {
+  // No picker: connect straight to the saved provider (Profile → Voice model
+  // sets the same key). In-session "use X instead" toggles and persists.
+  const [provider, setProvider] = useState<Provider>(() => readProvider());
+  const [prevOpen, setPrevOpen] = useState(open);
+  // Mic preflight: providers own their connection code (no-touch zone), so the
+  // permission check lives here — a denied mic must never fail silently.
+  const [mic, setMic] = useState<MicState>("checking");
+  const [micAttempt, setMicAttempt] = useState(0);
+
   if (prevOpen !== open) {
     setPrevOpen(open);
-    if (!open) setProvider(null);
-    if (open) setLastUsed(readLastUsed());
+    if (open) {
+      setProvider(readProvider());
+      setMic("checking");
+    }
   }
 
-  const pickProvider = (p: Provider) => {
-    if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, p);
-    setLastUsed(p);
-    setProvider(p);
-  };
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const preflight = async () => {
+      // getUserMedia needs a secure context (localhost or https) — plain-http
+      // LAN dev leaves mediaDevices undefined.
+      if (!navigator.mediaDevices?.getUserMedia) {
+        if (!cancelled) setMic("unavailable");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+        if (!cancelled) setMic("ok");
+      } catch {
+        if (!cancelled) setMic("denied");
+      }
+    };
+    void Promise.resolve().then(preflight);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, micAttempt]);
 
   const switchProvider = () => {
-    setProvider(null);
+    setProvider((p) => {
+      const next: Provider = p === "gemini" ? "openai" : "gemini";
+      window.localStorage.setItem(STORAGE_KEY, next);
+      return next;
+    });
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/30 backdrop-blur-sm z-[60]"
-            onClick={onClose}
-          />
-          <motion.div
-            initial={{ y: "100%" }}
-            animate={{ y: 0 }}
-            exit={{ y: "100%" }}
-            transition={{ type: "spring", stiffness: 300, damping: 30 }}
-            className="fixed bottom-0 left-0 right-0 bg-white rounded-t-3xl z-[61] max-h-[75vh] overflow-y-auto"
-          >
-            <div className="flex justify-center pt-3 pb-4">
-              <div className="w-8 h-1 rounded-full bg-border" />
+    <Sheet open={open} onClose={onClose} label="Voice companion">
+      <div className="px-6 pb-8 pt-2">
+        <div aria-live="polite">
+          {open && mic === "checking" && (
+            <div className="py-2 text-center">
+              <Spinner />
+              <p className="mt-1 text-[12.5px] text-text-subtle">Checking your mic…</p>
             </div>
-            <div className="px-6 pb-8">
-              {provider === null && (
-                <ProviderPicker lastUsed={lastUsed} onPick={pickProvider} onCancel={onClose} />
-              )}
-              {provider === "gemini" && (
-                <Suspense
-                  fallback={
-                    <div className="flex justify-center py-6">
-                      <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <VoiceSheetGemini
-                    onClose={onClose}
-                    onMealLogged={onMealLogged}
-                    onSwitchProvider={switchProvider}
-                    selectedDate={selectedDate}
-                  />
-                </Suspense>
-              )}
-              {provider === "openai" && (
-                <Suspense
-                  fallback={
-                    <div className="flex justify-center py-6">
-                      <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  }
-                >
-                  <VoiceSheetOpenAI
-                    onClose={onClose}
-                    onMealLogged={onMealLogged}
-                    onSwitchProvider={switchProvider}
-                    selectedDate={selectedDate}
-                  />
-                </Suspense>
-              )}
+          )}
+
+          {open && mic === "denied" && (
+            <div className="py-4 text-center">
+              <p className="font-display text-[16px] font-bold">Mic access is off</p>
+              <p className="mx-auto mt-2 max-w-[260px] text-[13px] leading-[1.55] text-text-subtle">
+                Allow microphone access for this site in your browser settings,
+                then try again.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setMic("checking");
+                  setMicAttempt((n) => n + 1);
+                }}
+                className="mt-4 rounded-full border border-border px-5 py-2.5 text-[13px] font-semibold"
+              >
+                Try again
+              </button>
             </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+          )}
+
+          {open && mic === "unavailable" && (
+            <div className="py-4 text-center">
+              <p className="font-display text-[16px] font-bold">Mic unavailable</p>
+              <p className="mx-auto mt-2 max-w-[260px] text-[13px] leading-[1.55] text-text-subtle">
+                This browser can&apos;t record audio here — voice needs HTTPS (or
+                localhost).
+              </p>
+            </div>
+          )}
+        </div>
+
+        {open && mic === "ok" && provider === "gemini" && (
+          <Suspense fallback={<Spinner />}>
+            <VoiceSheetGemini
+              onClose={onClose}
+              onMealLogged={onMealLogged}
+              onSwitchProvider={switchProvider}
+              selectedDate={selectedDate}
+            />
+          </Suspense>
+        )}
+        {open && mic === "ok" && provider === "openai" && (
+          <Suspense fallback={<Spinner />}>
+            <VoiceSheetOpenAI
+              onClose={onClose}
+              onMealLogged={onMealLogged}
+              onSwitchProvider={switchProvider}
+              selectedDate={selectedDate}
+            />
+          </Suspense>
+        )}
+      </div>
+    </Sheet>
   );
 }

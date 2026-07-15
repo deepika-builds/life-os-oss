@@ -123,4 +123,53 @@ export const TOOLS: ToolSchema[] = [
       required: ["message", "mealType", "meals"],
     },
   },
+  {
+    name: "search_food_library",
+    description:
+      "Search the user's saved food library and the bundled nutrition index by name. Instant and accurate — ALWAYS prefer this over guessing nutrition for foods the user has eaten before. Returns per-portion nutrition.",
+    parameters: {
+      type: "object",
+      properties: { query: { type: "string", description: "Food name to search, e.g. 'dal' or 'paneer paratha'" } },
+      required: ["query"],
+    },
+  },
+  {
+    name: "log_wellness",
+    description: "Save today's mood / journal / meditation to the wellness log. Confirm with the user verbally BEFORE calling.",
+    parameters: {
+      type: "object",
+      properties: {
+        mood_score: { type: "number", description: "1 (rough) to 5 (great)" },
+        journal_entry: { type: "string", description: "One-line journal note in the user's words" },
+        meditation_done: { type: "boolean" },
+        meditation_minutes: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "log_workout",
+    description: "Add a workout to today's fitness log. Confirm type and duration verbally BEFORE calling.",
+    parameters: {
+      type: "object",
+      properties: {
+        workout_type: { type: "string", enum: ["Walk", "Run", "Gym", "Yoga", "Other"] },
+        duration_minutes: { type: "number" },
+        calories: { type: "number", description: "Estimated calories burned, omit if unknown" },
+      },
+      required: ["workout_type", "duration_minutes"],
+    },
+  },
+  {
+    name: "log_cycle_event",
+    description: "Record a cycle event: period started, period ended, or today's mood/symptoms. Confirm verbally BEFORE calling.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["period_started", "period_ended", "log_daily"] },
+        mood: { type: "string" },
+        symptoms: { type: "array", items: { type: "string" } },
+      },
+      required: ["action"],
+    },
+  },
 ];

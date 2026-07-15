@@ -9,18 +9,36 @@ import { NextRequest } from "next/server";
 // are asserted on; the rest are inert stubs.
 vi.mock("@/lib/notion", () => ({
   createDailyLog: vi.fn(),
-  createMealLogItem: vi.fn(),
   createFoodItem: vi.fn(),
   getFoodLibrary: vi.fn(),
   getTodayNutrition: vi.fn(),
   getNutritionRange: vi.fn(),
   getHealthProfile: vi.fn(),
+  getPushSubscriptions: vi.fn(),
+  savePushSubscription: vi.fn(),
+  deletePushSubscription: vi.fn(),
+  markNudgesSent: vi.fn(),
 }));
 
 import { POST } from "@/app/api/nutrition/log/route";
-import { createDailyLog, createMealLogItem, createFoodItem } from "@/lib/notion";
+import { createDailyLog, createFoodItem, getFoodLibrary } from "@/lib/notion";
 import { emptyNutrients } from "@/lib/constants";
-import type { LogMealRequest, NutrientValues } from "@/lib/types";
+import type { LogMealRequest, NutrientValues, FoodItem } from "@/lib/types";
+
+function libraryItem(overrides: Partial<FoodItem> = {}): FoodItem {
+  return {
+    id: "lib-1",
+    name: "Dal",
+    category: "Lunch",
+    cuisine: "North Indian",
+    servingSize: 200,
+    customPortion: "1 katori",
+    nutrients: emptyNutrients(),
+    frequency: "Regular",
+    source: "Home-cooked",
+    ...overrides,
+  };
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -58,8 +76,8 @@ describe("POST /api/nutrition/log", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(createDailyLog).mockResolvedValue("log-id-123");
-    vi.mocked(createMealLogItem).mockResolvedValue("item-id-456");
     vi.mocked(createFoodItem).mockResolvedValue("food-id-789");
+    vi.mocked(getFoodLibrary).mockResolvedValue([]);
   });
 
   // ── Input validation ───────────────────────────────────────────────────────
@@ -96,11 +114,12 @@ describe("POST /api/nutrition/log", () => {
     expect(res.status).toBe(200);
   });
 
-  it("returns logId, itemIds, and totalNutrients", async () => {
+  it("returns logId, logIds, and totalNutrients", async () => {
     const body = await (await POST(logReq(validBody))).json();
     expect(body).toHaveProperty("logId");
-    expect(body).toHaveProperty("itemIds");
+    expect(body).toHaveProperty("logIds");
     expect(body).toHaveProperty("totalNutrients");
+    expect(body).not.toHaveProperty("itemIds");
   });
 
   it("logId matches the id returned by createDailyLog", async () => {
@@ -108,10 +127,10 @@ describe("POST /api/nutrition/log", () => {
     expect(body.logId).toBe("log-id-123");
   });
 
-  it("itemIds contains one entry per item", async () => {
+  it("logIds contains one entry per item", async () => {
     const body = await (await POST(logReq(validBody))).json();
-    expect(body.itemIds).toHaveLength(1);
-    expect(body.itemIds[0]).toBe("item-id-456");
+    expect(body.logIds).toHaveLength(1);
+    expect(body.logIds[0]).toBe("log-id-123");
   });
 
   // ── Nutrient aggregation ───────────────────────────────────────────────────
@@ -183,16 +202,64 @@ describe("POST /api/nutrition/log", () => {
     expect(vi.mocked(createFoodItem)).not.toHaveBeenCalled();
   });
 
-  // ── Multiple items ─────────────────────────────────────────────────────────
+  // ── Dedupe against the existing library ───────────────────────────────────
 
-  it("creates one MealLogItem per item in the request", async () => {
+  it("reuses an existing library match instead of creating a duplicate", async () => {
+    vi.mocked(getFoodLibrary).mockResolvedValue([
+      libraryItem({ id: "existing-dal", name: "Dal (1 katori)" }),
+    ]);
+    const body = await (
+      await POST(logReq({ ...validBody, items: [item({ name: "Dal", saveToLibrary: true })] }))
+    ).json();
+    expect(vi.mocked(createFoodItem)).not.toHaveBeenCalled();
+    expect(body.logIds).toHaveLength(1);
+  });
+
+  it("still creates when no library match is found", async () => {
+    vi.mocked(getFoodLibrary).mockResolvedValue([libraryItem({ id: "unrelated", name: "Idli" })]);
+    await POST(logReq({ ...validBody, items: [item({ name: "Dal", saveToLibrary: true })] }));
+    expect(vi.mocked(createFoodItem)).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches the library exactly once per request regardless of item count", async () => {
     await POST(
       logReq({
         ...validBody,
-        items: [item({ name: "Idli" }), item({ name: "Dosa" }), item({ name: "Upma" })],
+        items: [
+          item({ name: "Dal", saveToLibrary: true }),
+          item({ name: "Rice", saveToLibrary: true }),
+        ],
       })
     );
-    expect(vi.mocked(createMealLogItem)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(getFoodLibrary)).toHaveBeenCalledTimes(1);
+  });
+
+  it("intra-request duplicate: two items with the same new name create only one library row", async () => {
+    // Neither item's name is in the (stale) fetched library, so both would
+    // naively create their own row without the claimed-name dedupe.
+    await POST(
+      logReq({
+        ...validBody,
+        items: [
+          item({ name: "Dal", saveToLibrary: true }),
+          item({ name: "dal", saveToLibrary: true }), // same normalized name
+        ],
+      })
+    );
+    expect(vi.mocked(createFoodItem)).toHaveBeenCalledTimes(1);
+  });
+
+  it("intra-request duplicates with different names each create their own row", async () => {
+    await POST(
+      logReq({
+        ...validBody,
+        items: [
+          item({ name: "Dal", saveToLibrary: true }),
+          item({ name: "Rice", saveToLibrary: true }),
+        ],
+      })
+    );
+    expect(vi.mocked(createFoodItem)).toHaveBeenCalledTimes(2);
   });
 
   // ── Error handling ─────────────────────────────────────────────────────────
@@ -201,12 +268,5 @@ describe("POST /api/nutrition/log", () => {
     vi.mocked(createDailyLog).mockRejectedValue(new Error("Notion error"));
     const res = await POST(logReq(validBody));
     expect(res.status).toBe(500);
-  });
-
-  it("returns HTTP 500 when createMealLogItem throws", async () => {
-    vi.mocked(createMealLogItem).mockRejectedValue(new Error("DB write failed"));
-    const res = await POST(logReq(validBody));
-    expect(res.status).toBe(500);
-    expect((await res.json())).toHaveProperty("error");
   });
 });

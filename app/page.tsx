@@ -1,536 +1,382 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { CalendarStrip } from "@/components/calendar-strip";
-import { CalorieRing } from "@/components/calorie-ring";
-import { MacroBars } from "@/components/macro-bars";
-import { StepsRing } from "@/components/steps-ring";
-import type { DailyTotals, DailyNutritionLog, NutrientValues } from "@/lib/types";
-import type { FitnessEntry } from "@/lib/fitness";
-import { NUTRIENT_KEYS } from "@/lib/constants";
-import { ActionFab } from "@/components/action-fab";
-import { localDateString } from "@/lib/date";
+import { DateLine } from "@/components/today/date-line";
+import { VoiceLine } from "@/components/today/voice-line";
+import { DomainCard } from "@/components/today/domain-card";
+import { MealGroup } from "@/components/today/meal-group";
+import { FoodDetailSheet } from "@/components/today/food-detail-sheet";
+import { WeekRecapSheet } from "@/components/recap/week-recap-sheet";
+import { DayCloseCelebration } from "@/components/today/day-close-celebration";
+import { ProfileAvatar } from "@/components/today/profile-avatar";
+import { IconChevronRight, IconPlus } from "@/components/icons";
+import { useDaySummary } from "@/components/today/use-day-summary";
+import { riseIn, haptic, pressTo } from "@/lib/motion";
+import { formatCount } from "@/lib/format";
+import { localDateString, mondayOf } from "@/lib/date";
+import { MEAL_TYPES } from "@/lib/meal-time";
+import type { DailyNutritionLog } from "@/lib/types";
 
-const fadeInUp = {
-  hidden: { opacity: 0, y: 16 },
-  visible: { opacity: 1, y: 0 },
-};
-
-const staggerContainer = {
-  hidden: {},
-  visible: {
-    transition: { staggerChildren: 0.06 },
-  },
-};
-
-interface FitnessData {
-  today: FitnessEntry | null;
-  week: FitnessEntry[];
+/** Shift a yyyy-mm-dd string by ±n days (noon-anchored to dodge DST edges). */
+function shiftDate(date: string, delta: number): string {
+  const d = new Date(`${date}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  return localDateString(d);
 }
 
-function todayStr(): string {
-  return localDateString();
-}
-
-function scaleNutrients(nutrients: NutrientValues, factor: number): NutrientValues {
-  const result = {} as Record<string, number>;
-  for (const key of NUTRIENT_KEYS) {
-    result[key] = Math.round((nutrients as unknown as Record<string, number>)[key] * factor * 10) / 10;
-  }
-  return result as unknown as NutrientValues;
+interface PendingPhoto {
+  id: string;
+  /** The sheet's date when analysis began — pending rows only show on that day. */
+  date: string;
 }
 
 export default function Home() {
-  const [selectedDate, setSelectedDate] = useState(todayStr);
-  const [data, setData] = useState<DailyTotals | null>(null);
-  const [fitness, setFitness] = useState<FitnessData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
 
-  // Expanded meal card state
-  const [expandedMealId, setExpandedMealId] = useState<string | null>(null);
-  const [editMultiplier, setEditMultiplier] = useState<number>(1);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
+  const [selectedDate, setSelectedDate] = useState(() => localDateString());
+  const { summary, loading, refetch, revalidate, logs, pendingIds } = useDaySummary(selectedDate);
+  const [foodOpen, setFoodOpen] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [pending, setPending] = useState<PendingPhoto[]>([]);
+  const [celebrate, setCelebrate] = useState(false);
 
-  const loadData = useCallback((date: string) => {
-    setLoading(true);
-    setError(null);
-    setExpandedMealId(null);
-    setDeleteConfirmId(null);
+  const today = localDateString();
+  const isToday = selectedDate === today;
 
-    const timeout = (ms: number) => new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), ms));
+  // "Your week" card gates on the SELECTED date being a Sunday (noon-anchored
+  // per the house DST idiom), not the wall clock — deliberate: browsing back
+  // to a past Sunday shows that week's recap card too.
+  const isSunday = new Date(`${selectedDate}T12:00:00`).getDay() === 0;
 
-    Promise.all([
-      Promise.race([
-        fetch(`/api/nutrition/today?date=${date}`)
-          .then((r) => {
-            if (!r.ok) throw new Error("Failed to load");
-            return r.json();
-          }),
-        timeout(10000),
-      ]),
-      fetch(`/api/fitness?date=${date}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-    ])
-      .then(([nutritionData, fitnessData]) => {
-        setData(nutritionData);
-        setFitness(fitnessData);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+  // AppShell owns selectedDate; stay in sync if another surface changes it.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const d = (e as CustomEvent<string>).detail;
+      if (d) setSelectedDate(d);
+    };
+    window.addEventListener("date-changed", handler);
+    return () => window.removeEventListener("date-changed", handler);
   }, []);
 
+  // Photo-pending rows (Plan-3 carry-forward): a quiet "Analyzing…" meal row
+  // appears while the LogSheet's background photo analysis runs.
   useEffect(() => {
-    loadData(selectedDate);
-  }, [selectedDate, loadData]);
+    const onStart = (e: Event) => {
+      const { id, date } = (e as CustomEvent<{ id: string; date: string }>).detail;
+      setPending((p) => (p.some((x) => x.id === id) ? p : [...p, { id, date }]));
+    };
+    const onEnd = (e: Event) => {
+      const { id } = (e as CustomEvent<{ id: string }>).detail;
+      setPending((p) => p.filter((x) => x.id !== id));
+    };
+    window.addEventListener("photo-analyzing", onStart);
+    window.addEventListener("photo-analyzed", onEnd);
+    return () => {
+      window.removeEventListener("photo-analyzing", onStart);
+      window.removeEventListener("photo-analyzed", onEnd);
+    };
+  }, []);
 
-  // Refetch when a meal is logged via voice
-  useEffect(() => {
-    const handler = () => loadData(selectedDate);
-    window.addEventListener("meal-logged", handler);
-    return () => window.removeEventListener("meal-logged", handler);
-  }, [selectedDate, loadData]);
-
-  const handleDateChange = (date: string) => {
+  const changeDate = useCallback((date: string) => {
     setSelectedDate(date);
     window.dispatchEvent(new CustomEvent("date-changed", { detail: date }));
-  };
+  }, []);
 
-  const toggleMealExpand = (mealId: string) => {
-    if (expandedMealId === mealId) {
-      setExpandedMealId(null);
-      setDeleteConfirmId(null);
+  // ── Horizontal page swipe → day ±1 ─────────────────────────────────────────
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    // Horizontal intent only: dominant X, meaningful distance.
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx > 0) {
+      // Swipe right → previous day.
+      haptic();
+      changeDate(shiftDate(selectedDate, -1));
     } else {
-      setExpandedMealId(mealId);
-      setEditMultiplier(1);
-      setDeleteConfirmId(null);
+      // Swipe left → next day (never past today).
+      const next = shiftDate(selectedDate, 1);
+      if (next > today) return;
+      haptic();
+      changeDate(next);
     }
   };
 
-  const handleDeleteMeal = async (mealId: string) => {
-    setActionLoading(true);
-    try {
-      const res = await fetch(`/api/nutrition/log/${mealId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Delete failed");
-      loadData(selectedDate);
-    } catch {
-      // silently fail — user will see the meal still there
-    } finally {
-      setActionLoading(false);
-      setDeleteConfirmId(null);
-      setExpandedMealId(null);
+  // Group editable logs by meal type (preserving MEAL_TYPES order) for the rows.
+  const mealGroups = useMemo(() => {
+    const byType = new Map<string, DailyNutritionLog[]>();
+    for (const l of logs) {
+      const list = byType.get(l.mealType) ?? [];
+      list.push(l);
+      byType.set(l.mealType, list);
     }
-  };
-
-  const handleEditMeal = async (meal: DailyNutritionLog) => {
-    if (editMultiplier === 1) return; // no change
-    setActionLoading(true);
-    try {
-      const scaledNutrients = scaleNutrients(meal.nutrients, editMultiplier);
-      const res = await fetch(`/api/nutrition/log/${meal.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nutrients: scaledNutrients }),
-      });
-      if (!res.ok) throw new Error("Update failed");
-      loadData(selectedDate);
-    } catch {
-      // silently fail
-    } finally {
-      setActionLoading(false);
-      setExpandedMealId(null);
-    }
-  };
-
-  const QUICK_OPTIONS = [
-    { label: "¼", value: 0.25 },
-    { label: "½", value: 0.5 },
-    { label: "1×", value: 1 },
-    { label: "1½", value: 1.5 },
-    { label: "2×", value: 2 },
-  ];
-
-  if (loading) {
-    return (
-      <main className="px-6">
-        <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
-        <div className="flex items-center justify-center h-64">
-          <div className="w-6 h-6 border-2 border-text-primary border-t-transparent rounded-full animate-spin" />
-        </div>
-      </main>
+    return MEAL_TYPES.map((type) => ({ type, rows: byType.get(type) ?? [] })).filter(
+      (g) => g.rows.length > 0
     );
-  }
+  }, [logs]);
 
-  if (error || !data) {
-    return (
-      <main className="px-6">
-        <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
-        <div className="flex flex-col items-center justify-center h-64 gap-3">
-          <p className="text-text-subtle text-sm text-center max-w-xs">
-            {error === "Failed to load"
-              ? "Connect your Notion databases to get started."
-              : error}
-          </p>
-        </div>
-      </main>
-    );
-  }
+  const mealsTotal = useMemo(
+    () => Math.round(logs.reduce((s, l) => s + (l.nutrients.calories ?? 0), 0)),
+    [logs]
+  );
 
-  const { nutrients, targets, meals } = data;
+  // Only show "Analyzing…" rows for photos started on the day being viewed —
+  // pending is global (survives day-swipes), so scope it to selectedDate.
+  const pendingHere = useMemo(
+    () => pending.filter((p) => p.date === selectedDate),
+    [pending, selectedDate]
+  );
+
+  // ── Day-close celebration (once per day, guarded in localStorage) ──────────
+  useEffect(() => {
+    if (!summary?.close.closed) return;
+    const key = `lifeos-dayclose-${summary.date}`;
+    let already = false;
+    try {
+      already = localStorage.getItem(key) === "1";
+    } catch {
+      /* storage blocked — treat as not-yet-celebrated */
+    }
+    if (already) return;
+    try {
+      localStorage.setItem(key, "1");
+    } catch {
+      /* ignore */
+    }
+    // Fire-and-forget animation trigger — a genuine effect (external event: the
+    // day transitioning to closed), self-clears after the sweep. Not derivable.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCelebrate(true);
+    const t = setTimeout(() => setCelebrate(false), 1400);
+    return () => clearTimeout(t);
+  }, [summary?.close.closed, summary?.date]);
+
+  const openLogSheet = () => {
+    haptic();
+    window.dispatchEvent(new Event("open-log-sheet"));
+  };
+
+  // Move card: steps rendered as a compact "6.2k" when ≥ 1000, else the raw count.
+  const move = summary?.cards.move;
+  const stepsCompact = (move?.steps ?? 0) >= 1000;
+  const stepsK = ((move?.steps ?? 0) / 1000).toFixed(1);
 
   return (
-    <main className="px-5 pb-28">
-      <CalendarStrip selectedDate={selectedDate} onDateChange={handleDateChange} />
-
-      <motion.div
-        variants={staggerContainer}
-        initial="hidden"
-        animate="visible"
-        key={selectedDate}
-      >
-
-      {/* Calorie Ring */}
-      <motion.div variants={fadeInUp}>
-      <div className="flex justify-center mt-6">
-        <CalorieRing consumed={nutrients.calories} target={targets.calories} />
-      </div>
-      </motion.div>
-
-      {/* Macro Cards */}
-      <motion.div variants={fadeInUp}>
-      <div className="mt-8">
-        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-          Macros
-        </h2>
-        <MacroBars
-          protein={{ consumed: nutrients.protein, target: targets.protein }}
-          carbs={{ consumed: nutrients.carbs, target: targets.carbs }}
-          fat={{ consumed: nutrients.fat, target: targets.fat }}
-          fiber={{ consumed: nutrients.fiber, target: targets.fiber }}
-          saturatedFat={{ consumed: nutrients.saturatedFat, target: targets.saturatedFat }}
-          meals={meals}
-        />
-      </div>
-      </motion.div>
-
-      {/* Fitness Summary */}
-      <motion.div variants={fadeInUp}>
-      <Link href="/fitness" className="block mt-8">
-        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-          Fitness
-        </h2>
-        <div className="grid grid-cols-2 gap-3">
-          {/* Steps box */}
-          <div className="bg-surface rounded-2xl p-4 flex flex-col items-center gap-2 transition-all duration-200 active:scale-[0.98]">
-            <StepsRing steps={fitness?.today?.steps ?? 0} target={10_000} size={80} />
-            <div className="text-center">
-              <p className="font-display text-xl font-bold">{fitness?.today?.steps ?? 0}</p>
-              <p className="text-[10px] text-text-subtle uppercase tracking-wider">Steps</p>
-            </div>
-          </div>
-          {/* Active Calories box */}
-          <div className="bg-surface rounded-2xl p-4 flex flex-col justify-between transition-all duration-200 active:scale-[0.98]">
-            <p className="text-xs text-text-subtle uppercase tracking-wider">Active Cal</p>
-            <p className="font-display text-3xl font-bold mt-2">{fitness?.today?.activeCalories ?? 0}</p>
-            {fitness?.today?.workouts && fitness.today.workouts.length > 0 && (
-              <p className="text-xs text-text-secondary mt-2">
-                {fitness.today.workouts.map((w) => w.type).join(", ")}
-              </p>
-            )}
-            {(!fitness?.today?.workouts || fitness.today.workouts.length === 0) && (
-              <p className="text-xs text-text-subtle mt-2">No workouts yet</p>
-            )}
-          </div>
+    <main
+      className="min-h-svh px-6 pb-28 pt-14"
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
+    >
+      {loading && !summary ? (
+        <TodaySkeleton />
+      ) : !summary ? (
+        <div className="flex h-64 flex-col items-center justify-center gap-3 text-center">
+          <p className="max-w-xs text-sm text-text-subtle">
+            Couldn&apos;t load your day. Connect your databases and try again.
+          </p>
+          <button
+            type="button"
+            onClick={refetch}
+            className="rounded-full border border-border px-4 py-2 text-[13px] font-medium"
+          >
+            Retry
+          </button>
         </div>
-      </Link>
-      </motion.div>
+      ) : (
+        <div key={selectedDate}>
+          {/* Date line + greeting + voice (left) · Profile avatar (right).
+              The avatar sits OUTSIDE the riseIn stagger so it's always present. */}
+          <div className="flex items-start justify-between gap-3">
+            <motion.header {...riseIn(0)} className="min-w-0 flex-1">
+              <DateLine
+                date={selectedDate}
+                phaseWord={summary.phaseWord}
+                onDateChange={changeDate}
+              />
+              <h1 className="mt-1.5 font-display text-[23px] font-semibold tracking-[-0.01em]">
+                {isToday ? summary.greeting : "Looking back"}
+              </h1>
+              <VoiceLine line={summary.voiceLine} />
+            </motion.header>
+            <ProfileAvatar />
+          </div>
 
-      {/* Meals logged today */}
-      <motion.div variants={fadeInUp}>
-      <div className="mt-8">
-        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-          Meals
-        </h2>
+          {/* 2×2 domain grid */}
+          <motion.div {...riseIn(1)} className="relative mt-7">
+            <DayCloseCelebration active={celebrate} />
+            <div className="grid grid-cols-2 gap-2.5">
+              <DomainCard
+                label="Food"
+                value={summary.cards.food.kcalLeft}
+                unit=" left"
+                support={summary.cards.food.note}
+                tick={summary.cards.food.tick}
+                tickIndex={0}
+                celebrate={celebrate}
+                onTap={() => {
+                  haptic();
+                  setFoodOpen(true);
+                }}
+              />
+              <DomainCard
+                label="Move"
+                // Compact "6.2k" form (matches the mockup). AnimatedNumber rounds
+                // to whole units, so the decimal-thousands value renders as text;
+                // small step counts (< 1k) still count up via `value`.
+                text={stepsCompact ? stepsK : undefined}
+                value={stepsCompact ? undefined : (move?.steps ?? 0)}
+                unit={stepsCompact ? "k" : undefined}
+                support={`steps · ${formatCount(move?.activeKcal ?? 0)} active kcal`}
+                tick={summary.cards.move.tick}
+                tickIndex={1}
+                celebrate={celebrate}
+                onTap={() => {
+                  haptic();
+                  router.push("/fitness");
+                }}
+              />
+              <DomainCard
+                label="Mind"
+                text={summary.cards.mind.state}
+                muted={summary.cards.mind.state === "—"}
+                support={summary.cards.mind.support}
+                tick={summary.cards.mind.tick}
+                tickIndex={2}
+                celebrate={celebrate}
+                onTap={() => {
+                  haptic();
+                  router.push("/wellness");
+                }}
+              />
+              <DomainCard
+                label="Skin"
+                text={summary.cards.skin.state}
+                muted={summary.cards.skin.state === "—"}
+                support={summary.cards.skin.support}
+                tick={summary.cards.skin.tick}
+                tickIndex={3}
+                celebrate={celebrate}
+                onTap={() => {
+                  haptic();
+                  router.push("/skincare");
+                }}
+              />
+            </div>
+          </motion.div>
 
-        {/* Calorie split by meal type */}
-        {meals.length > 0 && (() => {
-          const totalCal = meals.reduce((s, m) => s + m.nutrients.calories, 0);
-          if (totalCal === 0) return null;
-          const MEAL_COLORS: Record<string, string> = {
-            Breakfast: "#404040",
-            "Mid Morning Snack": "#5a5a5a",
-            Lunch: "#6b6b6b",
-            Dinner: "#999999",
-            "Evening Snack": "#b0b0b0",
-            Snack: "#bbbbbb",
-            Supplement: "#d9d9d9",
-          };
-          const groups: { type: string; cal: number; pct: number }[] = [];
-          const byType: Record<string, number> = {};
-          for (const m of meals) {
-            byType[m.mealType] = (byType[m.mealType] || 0) + m.nutrients.calories;
-          }
-          for (const [type, cal] of Object.entries(byType)) {
-            groups.push({ type, cal, pct: Math.round((cal / totalCal) * 100) });
-          }
-          return (
-            <div className="mb-4">
-              <div className="flex h-2.5 rounded-full overflow-hidden">
-                {groups.map((g) => (
-                  <div
+          {/* "Your week" — Sunday-only slim entry to the week-recap sheet
+              (the 2×2 grid stays the hero; this sits below it). */}
+          {isSunday && (
+            <motion.button
+              type="button"
+              {...riseIn(2)}
+              {...pressTo(0.97)}
+              onClick={() => {
+                haptic();
+                setRecapOpen(true);
+              }}
+              className="mt-4 flex w-full items-center justify-between rounded-[22px] border border-border bg-bg px-4 py-3.5 text-left"
+            >
+              <div>
+                <span className="caps-label !text-[10px]">Your week</span>
+                <p className="mt-0.5 text-[13px] text-text-subtle">How the week added up</p>
+              </div>
+              <IconChevronRight size={16} className="text-text-subtle" />
+            </motion.button>
+          )}
+
+          {/* Meals */}
+          <motion.section {...riseIn(3)} className="mt-8">
+            <div className="flex items-baseline justify-between">
+              <span className="caps-label">Meals</span>
+              <div className="flex items-center gap-3">
+                <span className="text-[11.5px] tnum text-text-subtle">
+                  {formatCount(mealsTotal)} kcal today
+                </span>
+                <motion.button
+                  type="button"
+                  {...pressTo(0.94)}
+                  onClick={openLogSheet}
+                  aria-label="Log a meal"
+                  className="flex h-7 w-7 items-center justify-center rounded-full border border-border text-text-primary"
+                >
+                  <IconPlus size={15} />
+                </motion.button>
+              </div>
+            </div>
+
+            {mealGroups.length === 0 && pendingHere.length === 0 ? (
+              <div className="mt-3 rounded-[22px] border border-border bg-bg p-6 text-center">
+                <p className="text-[13px] text-text-subtle">
+                  {isToday ? "Nothing logged yet" : "No meals logged this day"}
+                </p>
+                {isToday && (
+                  <p className="mt-1 text-[11.5px] text-text-subtle">
+                    Tap ＋ or the mic to add one
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                {mealGroups.map((g) => (
+                  <MealGroup
                     key={g.type}
-                    style={{ width: `${g.pct}%`, backgroundColor: MEAL_COLORS[g.type] || "#ccc" }}
-                    className="transition-all duration-500"
+                    mealType={g.type}
+                    logs={g.rows}
+                    pendingIds={pendingIds}
+                    onChanged={revalidate}
                   />
                 ))}
-              </div>
-              <div className="flex gap-3 mt-1.5 flex-wrap">
-                {groups.map((g) => (
-                  <span key={g.type} className="flex items-center gap-1 text-[10px] text-text-subtle">
-                    <span
-                      className="w-2 h-2 rounded-full inline-block"
-                      style={{ backgroundColor: MEAL_COLORS[g.type] || "#ccc" }}
-                    />
-                    {g.type} {g.pct}%
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
-
-        {meals.length === 0 ? (
-          <div className="bg-surface rounded-2xl p-6 text-center">
-            <p className="text-text-subtle text-sm">No meals logged yet</p>
-            <p className="text-text-subtle text-xs mt-1">Tap Log to add your first meal</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {meals.map((meal) => {
-              const isExpanded = expandedMealId === meal.id;
-              const isDeleting = deleteConfirmId === meal.id;
-              const swipeId = `swipe-${meal.id}`;
-
-              return (
-                <div key={meal.id} className="relative overflow-hidden rounded-2xl">
-                  {/* Delete background (revealed on swipe) */}
-                  <div className="absolute inset-0 bg-status-red flex items-center justify-end pr-6 rounded-2xl">
-                    <button
-                      onClick={() => handleDeleteMeal(meal.id)}
-                      className="text-white text-sm font-medium"
-                    >
-                      Delete
-                    </button>
-                  </div>
-
-                  {/* Swipeable card */}
+                {/* Photo-pending rows: quiet placeholders while analysis runs. */}
+                {pendingHere.map((p) => (
                   <div
-                    id={swipeId}
-                    className="relative bg-surface rounded-2xl transition-transform duration-200 touch-pan-y"
-                    onTouchStart={(e) => {
-                      const el = e.currentTarget;
-                      const startX = e.touches[0].clientX;
-                      let currentX = 0;
-
-                      const onMove = (ev: TouchEvent) => {
-                        const diff = ev.touches[0].clientX - startX;
-                        if (diff < 0) {
-                          currentX = Math.max(diff, -100);
-                          el.style.transform = `translateX(${currentX}px)`;
-                          el.style.transition = "none";
-                        }
-                      };
-
-                      const onEnd = () => {
-                        el.style.transition = "transform 0.2s ease-out";
-                        if (currentX < -60) {
-                          el.style.transform = "translateX(-80px)";
-                        } else {
-                          el.style.transform = "translateX(0)";
-                        }
-                        document.removeEventListener("touchmove", onMove);
-                        document.removeEventListener("touchend", onEnd);
-                      };
-
-                      document.addEventListener("touchmove", onMove, { passive: true });
-                      document.addEventListener("touchend", onEnd);
-                    }}
+                    key={p.id}
+                    className="mt-3 flex items-center gap-3 rounded-[22px] border border-border bg-bg p-4"
                   >
-                    {/* Meal summary row */}
-                    <button
-                      onClick={() => toggleMealExpand(meal.id)}
-                      className="w-full px-4 py-3.5 flex justify-between items-center active:scale-[0.98] transition-transform"
-                    >
-                      <div className="text-left flex-1 min-w-0 mr-3">
-                        <p className="text-sm font-semibold truncate">
-                          {meal.name || meal.mealType}
-                        </p>
-                        <p className="text-xs text-text-subtle mt-0.5">{meal.mealType}</p>
-                        {meal.items && meal.items.length > 0 && (
-                          <p className="text-[10px] text-text-subtle mt-0.5 truncate">
-                            {meal.items.map((it) => {
-                              const qty = it.quantity !== 1 ? `${it.quantity}x ` : "";
-                              return `${qty}${it.portionDescription || it.foodItem?.customPortion || ""}`;
-                            }).filter(Boolean).join(" + ")}
-                          </p>
-                        )}
-                      </div>
-                      <div className="text-right flex items-center gap-2">
-                        <div>
-                          <p className="font-display text-lg font-bold">
-                            {meal.nutrients.calories}
-                          </p>
-                          <p className="text-xs text-text-subtle">
-                            {meal.nutrients.protein}g protein
-                          </p>
-                        </div>
-                        <svg
-                          className={`w-4 h-4 text-text-subtle transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
-                          viewBox="0 0 16 16"
-                          fill="none"
-                        >
-                          <path d="M4 6L8 10L12 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                        </svg>
-                      </div>
-                    </button>
-
-                  {/* Expanded details */}
-                  {isExpanded && (
-                    <div className="px-4 pb-4 space-y-3">
-                      {/* Macro summary */}
-                      <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
-                        {(["protein", "carbs", "fat", "fiber"] as const).map((key) => (
-                          <div key={key} className="bg-white rounded-xl px-2 py-2">
-                            <p className="text-[10px] text-text-subtle capitalize">{key}</p>
-                            <p className="font-semibold mt-0.5">
-                              {meal.nutrients[key]}g
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Edit quantity */}
-                      <div>
-                        <p className="text-[10px] text-text-subtle uppercase tracking-wider mb-2">
-                          Adjust quantity
-                        </p>
-                        <div className="flex gap-1.5">
-                          {QUICK_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              onClick={() => setEditMultiplier(opt.value)}
-                              className={`flex-1 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 ${
-                                editMultiplier === opt.value
-                                  ? "bg-text-primary text-white"
-                                  : "bg-white text-text-secondary"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                        {editMultiplier !== 1 && (
-                          <div className="flex items-center justify-between mt-2">
-                            <p className="text-xs text-text-subtle">
-                              New total: {Math.round(meal.nutrients.calories * editMultiplier)} kcal,{" "}
-                              {Math.round(meal.nutrients.protein * editMultiplier)}g protein
-                            </p>
-                            <button
-                              onClick={() => handleEditMeal(meal)}
-                              disabled={actionLoading}
-                              className="px-3 py-1.5 bg-text-primary text-white rounded-xl text-xs font-medium disabled:opacity-50"
-                            >
-                              {actionLoading ? "Saving..." : "Update"}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Delete */}
-                      <div className="pt-1">
-                        {isDeleting ? (
-                          <div className="flex items-center justify-between">
-                            <p className="text-xs text-text-subtle">Remove this meal?</p>
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => setDeleteConfirmId(null)}
-                                className="px-3 py-1.5 bg-white rounded-xl text-xs font-medium text-text-secondary"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                onClick={() => handleDeleteMeal(meal.id)}
-                                disabled={actionLoading}
-                                className="px-3 py-1.5 bg-white rounded-xl text-xs font-medium text-status-red disabled:opacity-50"
-                              >
-                                {actionLoading ? "Deleting..." : "Confirm"}
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setDeleteConfirmId(meal.id)}
-                            className="text-xs text-status-red font-medium"
-                          >
-                            Delete meal
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                    <span className="h-3.5 w-3.5 flex-none animate-spin rounded-full border-2 border-text-subtle border-t-transparent" />
+                    <span className="text-[13px] text-text-subtle">Analyzing photo…</span>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-      </motion.div>
-
-      {/* Key Nutrients */}
-      <motion.div variants={fadeInUp}>
-      <div className="mt-8">
-        <h2 className="text-xs text-text-subtle uppercase tracking-widest mb-3 px-1">
-          Nutrients
-        </h2>
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { label: "Iron", value: nutrients.iron, target: targets.iron, unit: "mg" },
-            { label: "Calcium", value: nutrients.calcium, target: targets.calcium, unit: "mg" },
-            { label: "B12", value: nutrients.b12, target: targets.b12, unit: "mcg" },
-            { label: "Vit D", value: nutrients.vitaminD, target: targets.vitaminD, unit: "IU" },
-            { label: "Zinc", value: nutrients.zinc, target: targets.zinc, unit: "mg" },
-            { label: "Magnesium", value: nutrients.magnesium, target: targets.magnesium, unit: "mg" },
-          ].map(({ label, value, target, unit }) => {
-            const pct = target > 0 ? Math.min((value / target) * 100, 100) : 0;
-            return (
-              <div key={label} className="bg-surface rounded-2xl p-3 text-center">
-                <p className="text-[10px] text-text-subtle uppercase tracking-wider">{label}</p>
-                <p className="font-display text-lg font-bold mt-1">{value}</p>
-                <div className="h-1 bg-white rounded-full mt-2 overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-700"
-                    style={{
-                      width: `${pct}%`,
-                      backgroundColor: pct >= 80 ? "#34D399" : pct >= 40 ? "#FBBF24" : "#F87171",
-                    }}
-                  />
-                </div>
-                <p className="text-[10px] text-text-subtle mt-1">{target}{unit}</p>
-              </div>
-            );
-          })}
+                ))}
+              </>
+            )}
+          </motion.section>
         </div>
-      </div>
-      </motion.div>
+      )}
 
-      </motion.div>
-
-      <ActionFab selectedDate={selectedDate} />
+      <FoodDetailSheet open={foodOpen} onClose={() => setFoodOpen(false)} date={selectedDate} />
+      <WeekRecapSheet
+        open={recapOpen}
+        onClose={() => setRecapOpen(false)}
+        anchorMonday={mondayOf(selectedDate)}
+      />
     </main>
+  );
+}
+
+/** Loading skeleton in the design language — outline cards, no spinner-in-void. */
+function TodaySkeleton() {
+  return (
+    <div className="animate-pulse" role="status" aria-busy="true">
+      <span className="sr-only">Loading your day</span>
+      <div className="h-3 w-40 rounded bg-surface" />
+      <div className="mt-2 h-6 w-52 rounded bg-surface" />
+      <div className="mt-4 h-4 w-64 rounded bg-surface" />
+      <div className="mt-7 grid grid-cols-2 gap-2.5">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-[96px] rounded-[22px] border border-border bg-surface/40" />
+        ))}
+      </div>
+      <div className="mt-8 h-3 w-16 rounded bg-surface" />
+      <div className="mt-3 h-24 rounded-[22px] border border-border bg-surface/40" />
+      <div className="mt-3 h-24 rounded-[22px] border border-border bg-surface/40" />
+    </div>
   );
 }

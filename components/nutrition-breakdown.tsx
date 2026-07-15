@@ -84,7 +84,7 @@ export function NutritionBreakdown({
                   const val = Number(e.target.value);
                   if (val > 0) updateMultiplier(idx, val);
                 }}
-                className="flex-1 bg-white rounded-xl px-3 py-2 text-xs font-medium text-text-secondary focus:outline-none focus:ring-1 focus:ring-text-primary appearance-none"
+                className="flex-1 bg-elevated rounded-xl px-3 py-2 text-xs font-medium text-text-secondary focus:outline-none focus:ring-1 focus:ring-text-primary appearance-none"
               >
                 {QUANTITY_OPTIONS.map((v) => (
                   <option key={v} value={v}>
@@ -101,7 +101,7 @@ export function NutritionBreakdown({
                     updateMultiplier(idx, grams / initialItems[idx].servingSize);
                   }
                 }}
-                className="w-20 bg-white rounded-xl px-3 py-2 text-xs text-text-subtle text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
+                className="w-20 bg-elevated rounded-xl px-3 py-2 text-xs text-text-subtle text-center focus:outline-none focus:ring-1 focus:ring-text-primary"
               />
               <span className="text-[10px] text-text-subtle whitespace-nowrap">g</span>
             </div>
@@ -110,7 +110,7 @@ export function NutritionBreakdown({
           {/* Key macros */}
           <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
             {(["protein", "carbs", "fat", "fiber"] as const).map((key) => (
-              <div key={key} className="bg-white rounded-xl px-2 py-2">
+              <div key={key} className="bg-elevated rounded-xl px-2 py-2">
                 <p className="text-[10px] text-text-subtle">{NUTRIENT_LABELS[key]}</p>
                 <p className="font-semibold mt-0.5">{item.nutrients[key]}{NUTRIENT_UNITS[key]}</p>
               </div>
@@ -157,7 +157,7 @@ export function NutritionBreakdown({
         </button>
         <button
           onClick={() => onConfirm(adjustedItems)}
-          className="flex-1 py-3.5 bg-text-primary text-white rounded-2xl text-sm font-medium active:scale-[0.98] transition-transform"
+          className="flex-1 py-3.5 bg-accent text-accent-ink rounded-2xl text-sm font-medium active:scale-[0.98] transition-transform"
         >
           Log Meal
         </button>

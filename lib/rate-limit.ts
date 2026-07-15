@@ -19,7 +19,7 @@ const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 
 const redis = url && token ? new Redis({ url, token }) : null;
 
-type Category = "voiceToken" | "llm" | "evalLog";
+type Category = "voiceToken" | "llm" | "evalLog" | "photoUpload";
 
 // Each limiter shares the one Redis connection. Sliding-window for smooth limits.
 const limiters = redis
@@ -53,13 +53,29 @@ const limiters = redis
         prefix: "rl:evalLog",
         analytics: false,
       }),
+      // Skin-photo uploads move real blob bytes into Notion/Supabase Storage
+      // per call — 10/min absorbs any honest capture session (each upload is
+      // a deliberate camera/gallery action) while stopping a scripted flood.
+      photoUpload: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(10, "1 m"),
+        prefix: "rl:photoUpload",
+        analytics: false,
+      }),
     }
   : null;
 
 export const rateLimitEnabled = redis !== null;
 
-// Map a request path to a limit category, or null to skip rate limiting.
-export function categoryFor(pathname: string): Category | null {
+// Map a request path (and, where it matters, method) to a limit category, or
+// null to skip rate limiting. `method` is optional because every category
+// above this point is method-agnostic (the paths are POST-only LLM/token
+// routes); /api/skin-photos is the first path whose GET (cheap list read,
+// refetched after every upload/delete) must NOT burn the same budget as its
+// POST (real blob bytes into Notion/Supabase Storage), so only that pairing
+// consults it. Callers that don't pass a method simply don't limit
+// skin-photos — consistent with this module's fail-open stance.
+export function categoryFor(pathname: string, method?: string): Category | null {
   if (
     pathname === "/api/voice/openai-token" ||
     pathname === "/api/voice/gemini-token"
@@ -68,14 +84,17 @@ export function categoryFor(pathname: string): Category | null {
   }
   if (pathname === "/api/voice/eval-log") return "evalLog";
   if (
+    pathname === "/api/nutrition/parse" ||
     pathname === "/api/nutrition/analyze" ||
     pathname === "/api/nutrition/analyze-image" ||
-    pathname === "/api/nutrition/transcribe" ||
     pathname === "/api/foods" ||
     pathname === "/api/voice/process" ||
     pathname === "/api/voice/suggest-meal"
   ) {
     return "llm";
+  }
+  if (pathname === "/api/skin-photos" && method === "POST") {
+    return "photoUpload";
   }
   return null;
 }
@@ -91,10 +110,11 @@ export interface RateLimitResult {
 // because Redis hiccuped) but logs it.
 export async function checkRateLimit(
   pathname: string,
-  identifier: string
+  identifier: string,
+  method?: string
 ): Promise<RateLimitResult> {
   if (!limiters) return { ok: true };
-  const category = categoryFor(pathname);
+  const category = categoryFor(pathname, method);
   if (!category) return { ok: true };
 
   try {
@@ -117,7 +137,11 @@ export async function checkRateLimit(
     }
 
     const limiter =
-      category === "voiceToken" ? limiters.voiceToken : limiters.evalLog;
+      category === "voiceToken"
+        ? limiters.voiceToken
+        : category === "photoUpload"
+          ? limiters.photoUpload
+          : limiters.evalLog;
     const res = await limiter.limit(`${category}:${identifier}`);
     if (!res.success) {
       return {

@@ -39,7 +39,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { NutrientValues } from "../types";
+import type { NutrientValues, AnalyzedFood } from "../types";
 import type { Workout } from "../fitness";
 
 // ── profiles ───────────────────────────────────────────────────────────────
@@ -173,8 +173,15 @@ export const healthProfile = pgTable(
     proteinTarget: numeric("protein_target"), // g
     satFatLimit: numeric("sat_fat_limit"), // g
     stepGoal: integer("step_goal"),
+    expectedMeals: integer("expected_meals"),
     targetWeight: numeric("target_weight"), // kg
     targetBodyFatPercent: numeric("target_body_fat_percent"),
+    // Profile / identity (Plan 6). All nullable; text[] for multi-select arrays.
+    name: text("name"),
+    dietPattern: text("diet_pattern"),
+    cuisines: text("cuisines").array(),
+    avoidFoods: text("avoid_foods").array(),
+    units: text("units"), // "metric" | "imperial"
     data: jsonb("data")
       .$type<Record<string, unknown>>()
       .notNull()
@@ -207,6 +214,10 @@ export const cycleTracker = pgTable(
     cycleLength: integer("cycle_length"), // days
     currentPhase: text("current_phase"), // Menstrual | Follicular | Ovulation | Luteal
     symptoms: text("symptoms").array(),
+    // Date-stamped symptom history: symptom -> deduped YYYY-MM-DD dates
+    // (Track 1b). Merge-written by app/api/cycle's log_daily action alongside
+    // `symptoms` above, which stays the flat per-cycle list it always was.
+    symptomLog: jsonb("symptom_log"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -337,6 +348,105 @@ export const subscriptions = pgTable(
       .defaultNow(),
   },
   (t) => [index("subscriptions_user_id_idx").on(t.userId)]
+);
+
+// ── push_subscriptions ─────────────────────────────────────────────────────
+// Mirrors PushSubscriptionRecord (lib/types.ts). Upsert-by-endpoint per user;
+// sentDate/sentKinds are the nudge cron's one-day dedupe state.
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull(),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    sentDate: text("sent_date"),
+    sentKinds: text("sent_kinds")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("push_subscriptions_user_id_idx").on(t.userId),
+    uniqueIndex("push_subscriptions_user_endpoint_key").on(t.userId, t.endpoint),
+  ]
+);
+
+// ── weight_entries ──────────────────────────────────────────────────────────
+// Mirrors WeightEntry (lib/types.ts). One entry per user per date; a same-day
+// re-log overwrites (upsert on `user_id, date`).
+export const weightEntries = pgTable(
+  "weight_entries",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull(),
+    date: date("date").notNull(),
+    weightKg: numeric("weight_kg").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("weight_entries_user_id_idx").on(t.userId),
+    uniqueIndex("weight_entries_user_date_key").on(t.userId, t.date),
+  ]
+);
+
+// ── saved_meals ──────────────────────────────────────────────────────────────
+// Mirrors SavedMeal (lib/types.ts). Every combo save is a new row — no
+// natural upsert key (unlike weight_entries' one-per-date). `items` is jsonb
+// passthrough of the frozen AnalyzedFood[] snapshot; the Notion adapter
+// stores the equivalent JSON chunked across rich_text segments to work
+// around Notion's 2000-char-per-segment cap (see lib/saved-meals.ts).
+export const savedMeals = pgTable(
+  "saved_meals",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull(),
+    name: text("name").notNull(),
+    items: jsonb("items").$type<AnalyzedFood[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("saved_meals_user_id_idx").on(t.userId)]
+);
+
+// ── skin_photos ────────────────────────────────────────────────────────────
+// Mirrors SkinPhoto (lib/types.ts) — the app's first blob-backed table.
+// `storagePath` (not a URL) is the durable pointer, `${userId}/${id}.jpg`
+// inside the `skin-photos` Storage bucket (migration 0008 creates both the
+// table and the bucket + its per-user-folder RLS policies, which Drizzle's
+// type layer can't express — see that migration for the policy SQL).
+// Signed, ~1h-expiring URLs are minted per-read via `createSignedUrl`
+// (lib/storage/supabase-adapter.ts) and never persisted here.
+export const skinPhotos = pgTable(
+  "skin_photos",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull(),
+    date: date("date").notNull(),
+    storagePath: text("storage_path").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("skin_photos_user_id_idx").on(t.userId),
+    index("skin_photos_user_date_idx").on(t.userId, t.date),
+  ]
 );
 
 // ── usage_counters ─────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { analyzeFoodImage } from "@/lib/claude";
+import { analyzeFoodImage, analyzeNutritionLabel } from "@/lib/claude";
 import { getRequestStorage } from "@/lib/storage/request";
 import { analyzeImageSchema, imageMimeTypeSchema } from "@/lib/schemas/nutrition";
 
@@ -10,7 +10,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
-    const { image, mimeType } = parsed.data;
+    const { image, mimeType, kind } = parsed.data;
 
     if (!image || !mimeType) {
       return NextResponse.json(
@@ -25,6 +25,22 @@ export async function POST(request: NextRequest) {
         { error: "Unsupported image type. Allowed: jpeg, png, gif, webp." },
         { status: 400 }
       );
+    }
+
+    // Packaged-food label photo: read the nutrition facts panel instead of
+    // estimating a plate. No food-library fetch — a label carries its own
+    // numbers, so library matching doesn't apply. Results are still LLM
+    // estimates, so tag them "estimate" the same way the text-estimate flow
+    // does (log-sheet.tsx runEstimate) — the review UI's amber "check me"
+    // badge keys off this source value.
+    if (kind === "label") {
+      const labelItems = await analyzeNutritionLabel(image, mimeType);
+      const items = labelItems.map((item) => ({ ...item, source: "estimate" as const }));
+      return NextResponse.json({
+        items,
+        rawInput: "[label]",
+        inputMethod: "Image",
+      });
     }
 
     const storage = await getRequestStorage();

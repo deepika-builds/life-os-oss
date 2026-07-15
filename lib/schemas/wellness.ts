@@ -16,3 +16,10 @@ export const wellnessPostSchema = z
     cyclePhase: z.string().optional(),
   })
   .passthrough();
+
+// GET /api/wellness?start&end — range mode (slim moods payload for trends).
+// Both required, same YYYY-MM-DD shape as weightGetSchema.
+export const wellnessRangeSchema = z.object({
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
